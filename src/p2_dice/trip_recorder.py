@@ -11,6 +11,7 @@ import json
 import math
 import os
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -41,7 +42,14 @@ _SIGNALS = (
 
 
 def record_trip(
-    link: _BulkLink, output: TextIO, *, source: int, samples: int = 60, interval: float = 1.0
+    link: _BulkLink,
+    output: TextIO,
+    *,
+    source: int,
+    samples: int = 60,
+    interval: float = 1.0,
+    stop: Callable[[], bool] | None = None,
+    on_row: Callable[[dict[str, str | float]], None] | None = None,
 ) -> None:
     if not 0 <= source <= 255 or source == 0xF1:
         raise ValueError("source must be an ECU byte address other than tester 0xF1")
@@ -54,17 +62,18 @@ def record_trip(
     details: dict[str, object] = {}
 
     def row(status: str, values: dict[str, float]) -> None:
-        writer.writerow(
-            {
-                "timestamp_utc": datetime.now(UTC).isoformat(),
-                "elapsed_s": monotonic() - started,
-                "source_address": f"0x{source:02X}",
-                "status": status,
-                "raw_json": json.dumps(details, separators=(",", ":")),
-                **values,
-            }
-        )
+        entry: dict[str, str | float] = {
+            "timestamp_utc": datetime.now(UTC).isoformat(),
+            "elapsed_s": monotonic() - started,
+            "source_address": f"0x{source:02X}",
+            "status": status,
+            "raw_json": json.dumps(details, separators=(",", ":")),
+            **values,
+        }
+        writer.writerow(entry)
         output.flush()
+        if on_row is not None:
+            on_row(entry)
 
     try:
         with _engine_session(link) as (session, channel):
@@ -115,6 +124,8 @@ def record_trip(
                 supported.update(_pids(base, bitmap))
             row("support", {})
             for index in range(samples):
+                if stop is not None and stop():
+                    break
                 sample_started = monotonic()
                 details = {"stage": "sample"}
                 values: dict[str, float] = {}
@@ -126,6 +137,8 @@ def record_trip(
                     if data is not None:
                         values[name] = int.from_bytes(data, "big") * factor
                 row("ok" if {"speed_kph", "fuel_rate_lph"} <= values.keys() else "partial", values)
+                if stop is not None and stop():
+                    break
                 if index + 1 < samples:
                     sleep(max(0, interval - (monotonic() - sample_started)))
     except (OSError, ValueError, KeyboardInterrupt) as error:

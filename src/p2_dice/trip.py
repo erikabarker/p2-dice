@@ -38,7 +38,9 @@ class _SpeedBand:
         }
 
 
-def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, object]:
+def trip_efficiency(
+    path: Path, max_gap_s: float = 5, *, allow_incomplete: bool = False
+) -> dict[str, object]:
     if not math.isfinite(max_gap_s) or max_gap_s <= 0:
         raise ValueError("max gap must be finite and positive")
     previous: tuple[float, float | None, float | None] | None = None
@@ -134,9 +136,9 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, object]:
             previous = timestamp, speed, rate
             previous_load = load
             samples += int(not terminal)
-    if not covered:
+    if not covered and not allow_incomplete:
         raise ValueError("need two speed readings within the maximum gap")
-    complete = not gaps and not terminal and fuel_covered == covered
+    complete = bool(covered) and not gaps and not terminal and fuel_covered == covered
     mpg = distance / fuel * (3.785411784 / 1.609344) if fuel and complete else None
     if not all(math.isfinite(v) for v in (covered, skipped, distance, fuel, mpg or 0)):
         raise ValueError("samples exceed numerical range")
@@ -152,6 +154,6 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, object]:
         "distance_km": distance,
         "fuel_l": fuel if fuel_covered else None,
         "us_mpg": mpg,
-        "recording_incomplete": terminal,
+        "recording_incomplete": terminal or not covered,
         "speed_bands": [band.report(mph) for mph, band in sorted(bands.items())],
     }

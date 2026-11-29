@@ -38,7 +38,7 @@ def refresh(
     output = settings.parent / "electrical-workbench.html"
     result = 0
     with (archive / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         discoveries = sorted(archive.glob("obd-*.json"))
         scans = sorted(
             archive.glob("d2-*.trace"), key=lambda path: (path.stat().st_mtime_ns, path.name)
@@ -112,7 +112,15 @@ def refresh(
                     [base / s for s in case.get("snapshots", [])] + parked,
                     wiring,
                     base / case["manual"] if case.get("manual") else None,
-                    trips=[base / s for s in case.get("trips", [])],
+                    trips=list(
+                        dict.fromkeys(
+                            path.resolve()
+                            for path in [
+                                *[base / s for s in case.get("trips", [])],
+                                *sorted(archive.glob("trip-*.csv")),
+                            ]
+                        )
+                    ),
                     fills=base / case["fills"] if case.get("fills") else None,
                     discovery=discoveries,
                     scans=scans,

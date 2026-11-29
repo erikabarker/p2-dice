@@ -1,0 +1,216 @@
+import csv
+import fcntl
+import io
+import json
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from threading import Event, Thread
+from types import SimpleNamespace
+
+import pytest
+from test_console import embedded
+from test_engine import _RELEASE, ScriptedLink
+from test_snapshot import response, snapshot_script
+from test_trip_recorder import sample, support
+
+from p2_dice.case_app import refresh
+from p2_dice.case_trip import _stop_on_input, main, record_case
+
+
+def settings(tmp_path: Path) -> Path:
+    path = tmp_path / "case.json"
+    path.write_text(json.dumps({"archive": "archive"}))
+    return path
+
+
+def install_link(monkeypatch: pytest.MonkeyPatch, link: ScriptedLink, stop: Event) -> None:
+    def write(data: bytes) -> None:
+        link.write(data)
+        body = link.writes[-1]
+        if body[0] == 0x84 and body[10] == 0x0D:
+            stop.set()
+
+    boundary = SimpleNamespace(write=write, read=link.read)
+    monkeypatch.setitem(
+        sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=lambda: nullcontext(boundary))
+    )
+
+
+def test_stop_during_cycle_saves_all_signals_then_releases_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = settings(tmp_path)
+    stop = Event()
+    link = snapshot_script(support() + sample())
+    install_link(monkeypatch, link, stop)
+    stream = io.StringIO()
+    assert record_case(case, 0x12, stop, stream) == 0
+    messages = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [row["status"] for row in messages] == ["support", "ok"]
+    assert messages[1]["speed_kph"] == 100
+    assert messages[1]["fuel_rate_lph"] == 10
+    assert messages[1]["load_pct"] == pytest.approx(12800 / 255)
+    assert "raw_json" not in messages[1]
+    assert messages[1]["timestamp_utc"].endswith("+00:00")
+    assert messages[1]["elapsed_s"] >= messages[0]["elapsed_s"]
+    path = next((tmp_path / "archive").glob("trip-*.csv"))
+    assert path.stat().st_mode & 0o777 == 0o600
+    with path.open(newline="") as saved:
+        rows = list(csv.DictReader(saved))
+    assert [row["status"] for row in rows] == ["support", "ok"]
+    assert rows[1]["source_address"] == "0x12"
+    assert json.loads(rows[1]["raw_json"])["04"]["status"] == "replied"
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+def test_missing_fuel_stays_partial_and_is_never_inferred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop = Event()
+    link = snapshot_script(support(fuel=False) + sample(fuel=False))
+    install_link(monkeypatch, link, stop)
+    stream = io.StringIO()
+    assert record_case(settings(tmp_path), 0x12, stop, stream) == 0
+    row = json.loads(stream.getvalue().splitlines()[-1])
+    assert row["status"] == "partial"
+    assert row["maf_gps"] == 12.34
+    assert "fuel_rate_lph" not in row
+
+
+def test_hardware_error_retains_failed_csv_and_refresh_still_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = settings(tmp_path)
+    stop = Event()
+    link = snapshot_script([*support(), ("01 0d", response("41 0d 00 01"))])
+    install_link(monkeypatch, link, stop)
+    stream = io.StringIO()
+    assert record_case(case, 0x12, stop, stream) == 2
+    assert json.loads(stream.getvalue().splitlines()[-1])["status"] == "error"
+    path = next((tmp_path / "archive").glob("trip-*.csv"))
+    original = path.read_bytes()
+    page, status = refresh(case, "refresh")
+    assert status == 0
+    trip = embedded(page)["trips"][0]
+    assert trip["summary"]["recording_incomplete"] is True
+    assert trip["summary"]["covered_s"] == 0
+    assert trip["summary"]["us_mpg"] is None
+    assert path.read_bytes() == original
+    assert link.writes[-4:] == _RELEASE
+
+
+def test_absent_interface_emits_error_without_an_empty_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def absent() -> None:
+        raise OSError("No DiCE interface")
+
+    monkeypatch.setitem(sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=absent))
+    stream = io.StringIO()
+    assert record_case(settings(tmp_path), 0x12, Event(), stream) == 2
+    assert json.loads(stream.getvalue())["status"] == "error"
+    assert not list((tmp_path / "archive").glob("trip-*.csv"))
+
+
+def test_case_operations_fail_fast_on_shared_archive_lock(tmp_path: Path) -> None:
+    case = settings(tmp_path)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    with (archive / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stream = io.StringIO()
+        assert record_case(case, 0x12, Event(), stream) == 2
+        assert "Another case operation" in json.loads(stream.getvalue())["message"]
+        with pytest.raises(BlockingIOError):
+            refresh(case, "discover")
+    assert not list(archive.glob("trip-*.csv"))
+
+
+@pytest.mark.parametrize("command", ["STOP\n", ""])
+def test_input_stop_and_eof_request_graceful_cycle_completion(command: str) -> None:
+    stop = Event()
+    thread = Thread(target=_stop_on_input, args=(io.StringIO(command), stop))
+    thread.start()
+    thread.join(timeout=1)
+    assert stop.is_set()
+
+
+def test_explicit_source_is_required_before_device_access(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as error:
+        main([str(settings(tmp_path))])
+    assert error.value.code == 2
+
+
+def test_refresh_deduplicates_configured_trip_and_archive_glob(tmp_path: Path) -> None:
+    case = settings(tmp_path)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    trip = archive / "trip-one.csv"
+    trip.write_text("elapsed_s,speed_kph,fuel_rate_lph\n0,10,2\n1,10,2\n")
+    case.write_text(
+        json.dumps({"archive": "archive", "trips": ["archive/../archive/trip-one.csv"]})
+    )
+    page, status = refresh(case, "refresh")
+    assert status == 0
+    reports = embedded(page)["trips"]
+    assert len(reports) == 1
+    assert reports[0]["summary"]["us_mpg"] > 0
+
+
+def test_normal_stop_preserves_valid_efficiency_and_unique_archives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("p2_dice.trip_recorder.sleep", lambda seconds: None)
+    case = settings(tmp_path)
+    for _ in range(2):
+        stop = Event()
+
+        class Stream(io.StringIO):
+            def __init__(self, stop: Event) -> None:
+                super().__init__()
+                self.stop = stop
+                self.samples = 0
+
+            def write(self, value: str) -> int:
+                if json.loads(value)["status"] == "ok":
+                    self.samples += 1
+                    if self.samples == 2:
+                        self.stop.set()
+                return super().write(value)
+
+        link = snapshot_script(support() + sample() + sample())
+        monkeypatch.setitem(
+            sys.modules,
+            "p2_dice._iokit",
+            SimpleNamespace(trip_link=lambda current=link: nullcontext(current)),
+        )
+        assert record_case(case, 0x12, stop, Stream(stop)) == 0
+        assert not link.steps
+    page, _ = refresh(case, "refresh")
+    trips = embedded(page)["trips"]
+    assert len(trips) == 2
+    assert all(trip["summary"]["us_mpg"] > 0 for trip in trips)
+    assert all(trip["summary"]["recording_incomplete"] is False for trip in trips)
+
+
+def test_real_interrupt_is_not_a_successful_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("p2_dice.trip_recorder.sleep", interrupt)
+    link = snapshot_script(support() + sample())
+    monkeypatch.setitem(
+        sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=lambda: nullcontext(link))
+    )
+    stream = io.StringIO()
+    assert record_case(settings(tmp_path), 0x12, Event(), stream) == 130
+    assert [json.loads(line)["status"] for line in stream.getvalue().splitlines()] == [
+        "support",
+        "ok",
+        "interrupted",
+    ]
+    assert link.writes[-4:] == _RELEASE

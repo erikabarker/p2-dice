@@ -191,7 +191,10 @@ def build_console(
     if trips:
         from p2_dice.trip import trip_efficiency
 
-        trip_reports = [{"name": path.name, "summary": trip_efficiency(path)} for path in trips]
+        trip_reports = [
+            {"name": path.name, "summary": trip_efficiency(path, allow_incomplete=True)}
+            for path in trips
+        ]
     batches = []
     decoded = list(captures or [])
     if scans:
