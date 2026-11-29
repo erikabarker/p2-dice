@@ -59,7 +59,8 @@ struct Workbench: View {
         Picker("View", selection: $mode) {
           Text("Vehicle plan").tag("Vehicle plan")
           Text("Catalog").tag("Catalog")
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 185)
+          Text("Trips").tag("Trips")
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 240)
         Button {
           agent = true
         } label: {
@@ -89,6 +90,8 @@ struct Workbench: View {
               Spacer()
               Text("Functional links · approximate locations")
             }.font(.caption).padding(.horizontal).padding(.bottom, 10)
+          } else if mode == "Trips" {
+            TripView(data: store.data)
           } else {
             TextField("Filter controllers and functions", text: $search).textFieldStyle(
               .roundedBorder

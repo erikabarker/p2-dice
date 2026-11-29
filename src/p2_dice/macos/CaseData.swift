@@ -21,6 +21,20 @@ struct Module: Decodable, Identifiable {
 }
 
 struct CaseData: Decodable {
+  let trips: [Trip]
+  let fills: [Fill]
+  struct Trip: Decodable {
+    let name: String
+    let summary: Summary
+    struct Summary: Decodable {
+      let us_mpg: Double?
+      let distance_km, covered_s, fuel_covered_s, skipped_s: Double
+      let recording_incomplete: Bool
+    }
+  }
+  struct Fill: Decodable {
+    let start_mi, end_mi, us_gallons, us_mpg: Double
+  }
   let modules: [Module]
   let wiring: Wiring?
   let captures: [Capture]
