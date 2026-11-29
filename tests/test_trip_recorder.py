@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_engine import _RELEASE
+from test_engine import _RELEASE, ScriptedLink
 from test_snapshot import response, snapshot_script
 
 from p2_dice.trip_recorder import main, record_trip
@@ -128,7 +128,13 @@ def test_interrupt_keeps_csv_and_releases_filter_channel_and_protocol(
 
 @pytest.mark.parametrize(
     "arguments",
-    [["--samples", "0"], ["--samples", "10001"], ["--interval", "nan"], ["--interval", "0"]],
+    [
+        ["--samples", "0"],
+        ["--samples", "10001"],
+        ["--interval", "nan"],
+        ["--interval", "0"],
+        ["--interval", "60"],
+    ],
 )
 def test_invalid_limits_are_rejected_before_opening_any_device(arguments: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
@@ -172,3 +178,55 @@ def test_absent_interface_leaves_no_empty_output(
     path = tmp_path / "trip.csv"
     assert main([str(path), "--source", "0x12"]) == 2
     assert not path.exists()
+
+
+def test_unresolved_pending_stops_before_any_further_vehicle_request() -> None:
+    link = snapshot_script([*support(), ("01 0d", response("7f 01 78"))])
+    output = io.StringIO()
+    with pytest.raises(TimeoutError, match="selected ECU response remains pending"):
+        record_trip(link, output, source=0x12, samples=2)
+    row = rows(output)[-1]
+    assert row["status"] == "error"
+    assert json.loads(row["raw_json"])["0D"]["status"] == "response_pending"
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+def test_slowest_supported_cadence_keeps_short_single_pid_request_gaps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    requests: list[float] = []
+
+    class TimedLink(ScriptedLink):
+        def write(self, data: bytes) -> None:
+            if data[4] == 0x84:
+                requests.append(clock[0])
+            clock[0] += 0.05
+            super().write(data)
+
+        def read(self, timeout_ms: int) -> bytes:
+            try:
+                return super().read(timeout_ms)
+            except TimeoutError:
+                clock[0] += timeout_ms / 1000
+                raise
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    for module in ("engine", "snapshot", "trip_recorder"):
+        monkeypatch.setattr(f"p2_dice.{module}.monotonic", lambda: clock[0])
+    monkeypatch.setattr("p2_dice.trip_recorder.sleep", sleep)
+    queries = [
+        ("01 00", response("41 00 00 08 00 00")),
+        ("01 0d", response("41 0d 64")),
+        ("01 0d", response("41 0d 64")),
+    ]
+    link = TimedLink(list(snapshot_script(queries).steps))
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=2, interval=4)
+    assert requests[-1] - requests[-2] == pytest.approx(4)
+    assert requests[-1] - requests[-2] < 5
+    assert [row["speed_kph"] for row in rows(output)[1:]] == ["100.0", "100.0"]
+    assert not link.steps

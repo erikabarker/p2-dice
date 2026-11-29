@@ -45,8 +45,8 @@ def record_trip(
 ) -> None:
     if not 0 <= source <= 255 or source == 0xF1:
         raise ValueError("source must be an ECU byte address other than tester 0xF1")
-    if not 1 <= samples <= 10000 or not math.isfinite(interval) or not 1 <= interval <= 60:
-        raise ValueError("samples must be 1..10000 and interval 1..60 seconds")
+    if not 1 <= samples <= 10000 or not math.isfinite(interval) or not 1 <= interval <= 4:
+        raise ValueError("samples must be 1..10000 and interval 1..4 seconds")
     writer = csv.DictWriter(output, fieldnames=COLUMNS)
     writer.writeheader()
     output.flush()
@@ -89,7 +89,7 @@ def record_trip(
                 ]
                 if source in pending:
                     record["status"] = "response_pending"
-                    return None
+                    raise TimeoutError(f"PID {pid:02X}: selected ECU response remains pending")
                 if not selected:
                     return None
                 if any(frame[3] == 0x7F for frame in selected):
@@ -156,9 +156,9 @@ def main(argv: list[str] | None = None) -> int:
     if (
         not 1 <= args.samples <= 10000
         or not math.isfinite(args.interval)
-        or not 1 <= args.interval <= 60
+        or not 1 <= args.interval <= 4
     ):
-        parser.error("--samples must be 1..10000 and --interval 1..60 seconds")
+        parser.error("--samples must be 1..10000 and --interval 1..4 seconds")
     try:
         from p2_dice._iokit import trip_link
 

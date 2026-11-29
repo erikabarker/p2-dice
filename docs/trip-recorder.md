@@ -31,7 +31,9 @@ both speed and direct fuel rate are present; otherwise it is `partial`. Missing,
 unsupported and negatively answered signals stay blank. `error` and `interrupted`
 mark terminal gaps. Every completed row is flushed. A cycle can take longer than
 the requested interval, so use actual elapsed time and retain gaps in analysis.
-The sample count is bounded to 1..10000 and interval to 1..60 seconds.
+The sample count is bounded to 1..10000 and interval to 1..4 seconds to avoid
+deliberate sleeps beyond the ISO 9141-2 five-second P3 inactivity limit. The recorder stops on an unresolved pending
+response instead of risking association of a delayed reply with a later request.
 
 The [CSS Electronics standard PID table](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979)
 documents speed (0D, km/h), engine fuel rate (5E, L/h), MAF (10, g/s), RPM (0C)
