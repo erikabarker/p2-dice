@@ -1,5 +1,6 @@
 import csv
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -15,10 +16,34 @@ def _measurement(text: str, line: int) -> float | None:
     return value
 
 
-def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int | None]:
+@dataclass
+class _SpeedBand:
+    seconds: float = 0
+    distance_km: float = 0
+    fuel_l: float = 0
+    fuel_seconds: float = 0
+    load_seconds: float = 0
+    load_sum: float = 0
+
+    def report(self, mph: int) -> dict[str, float | None]:
+        return {
+            "lower_mph": mph,
+            "seconds": self.seconds,
+            "distance_km": self.distance_km,
+            "us_gal_per_100_mi": 100 * self.fuel_l / self.distance_km * 1.609344 / 3.785411784
+            if self.seconds == self.fuel_seconds
+            else None,
+            "mean_load_pct": self.load_sum / self.load_seconds if self.load_seconds else None,
+            "load_seconds": self.load_seconds,
+        }
+
+
+def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, object]:
     if not math.isfinite(max_gap_s) or max_gap_s <= 0:
         raise ValueError("max gap must be finite and positive")
     previous: tuple[float, float | None, float | None] | None = None
+    previous_load: float | None = None
+    bands: dict[int, _SpeedBand] = {}
     distance = fuel = covered = fuel_covered = idle = idle_fuel = skipped = 0.0
     idle_fuel_complete = True
     support_seen = False
@@ -49,6 +74,9 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
             timestamp = _measurement(row["elapsed_s"], reader.line_num)
             speed = _measurement(row["speed_kph"], reader.line_num)
             rate = _measurement(row["fuel_rate_lph"], reader.line_num)
+            load = _measurement(row.get("load_pct", ""), reader.line_num)
+            if load is not None and load > 100:
+                raise ValueError(f"line {reader.line_num}: engine load exceeds 100 percent")
             if terminal and (speed is not None or rate is not None):
                 raise ValueError("terminal recording row contains measurements")
             if terminal and timestamp is None:
@@ -89,7 +117,22 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
                             idle_fuel += liters
                     elif stopped:
                         idle_fuel_complete = False
+                    # Crossing a boundary gives no measured time within either speed range.
+                    for lower in range(50, 75, 5):
+                        lo, hi = lower * 1.609344, (lower + 5) * 1.609344
+                        if lo <= start_speed < hi and lo <= speed < hi:
+                            band = bands.setdefault(lower, _SpeedBand())
+                            band.seconds += dt
+                            band.distance_km += (speed + start_speed) / 2 * hours
+                            if start_rate is not None and rate is not None:
+                                band.fuel_l += (start_rate / 2 + rate / 2) * hours
+                                band.fuel_seconds += dt
+                            if previous_load is not None and load is not None:
+                                band.load_sum += (previous_load + load) / 2 * dt
+                                band.load_seconds += dt
+                            break
             previous = timestamp, speed, rate
+            previous_load = load
             samples += int(not terminal)
     if not covered:
         raise ValueError("need two speed readings within the maximum gap")
@@ -110,4 +153,5 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
         "fuel_l": fuel if fuel_covered else None,
         "us_mpg": mpg,
         "recording_incomplete": terminal,
+        "speed_bands": [band.report(mph) for mph, band in sorted(bands.items())],
     }

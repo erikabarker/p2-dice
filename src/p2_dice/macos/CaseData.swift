@@ -63,6 +63,12 @@ struct CaseData: Decodable {
       let us_mpg: Double?
       let distance_km, covered_s, fuel_covered_s, skipped_s: Double
       let recording_incomplete: Bool
+      let speed_bands: [SpeedBand]?
+      struct SpeedBand: Decodable {
+        let lower_mph: Int
+        let seconds, distance_km, load_seconds: Double
+        let mean_load_pct, us_gal_per_100_mi: Double?
+      }
     }
   }
   struct Fill: Decodable {

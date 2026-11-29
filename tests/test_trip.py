@@ -4,8 +4,30 @@ from pathlib import Path
 import pytest
 
 from p2_dice.cli import main
+from p2_dice.trip import trip_efficiency
 
 HEADER = "elapsed_s,speed_kph,fuel_rate_lph\n"
+
+
+def test_highway_comparison_uses_only_observed_intervals_in_each_band(tmp_path: Path) -> None:
+    path = tmp_path / "highway.csv"
+    path.write_text(
+        "elapsed_s,speed_kph,fuel_rate_lph,load_pct\n"
+        "0,100,10,20\n2,100,10,40\n5,100,20,60\n"  # 60-65 mph
+        "6,110,,40\n9,110,7,\n"  # cross into 65-70 mph, fuel then missing
+        "40,110,20,90\n42,110,20,70\n"  # skip the 31-second gap
+        "45,0,1,20\n"
+    )
+    bands = trip_efficiency(path)["speed_bands"]
+    assert isinstance(bands, list)
+    lower, higher = bands
+    assert (lower["lower_mph"], lower["seconds"]) == (60, 5)
+    assert lower["distance_km"] == pytest.approx(500 / 3600)
+    assert lower["mean_load_pct"] == pytest.approx(42)
+    assert lower["us_gal_per_100_mi"] == pytest.approx(13 * 1.609344 / 3.785411784)
+    assert (higher["lower_mph"], higher["seconds"], higher["load_seconds"]) == (65, 5, 2)
+    assert higher["mean_load_pct"] == 80
+    assert higher["us_gal_per_100_mi"] is None
 
 
 def test_trip_integrates_idle_and_motion_across_separate_segments(
