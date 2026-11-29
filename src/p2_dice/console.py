@@ -143,6 +143,7 @@ def build_console(
     parts: list[dict] | None = None,
     component_findings: list[dict] | None = None,
     case_observations: list[str] | None = None,
+    last_parked_session: dict[str, str] | None = None,
 ) -> None:
     from p2_dice.capabilities import controller_capabilities
     from p2_dice.component_details import component_details
@@ -211,6 +212,7 @@ def build_console(
     payload = {
         "component_cases": details,
         "case_observations": case_observations or [],
+        "last_parked_session": last_parked_session,
         "parts": parts or [],
         "lamp_warnings": lamp_warnings or [],
         "lighting": lighting_catalog() if lighting is None else lighting,

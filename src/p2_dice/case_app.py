@@ -52,6 +52,7 @@ def refresh(
                 warning_history,
             )
             from p2_dice.lighting import lighting_catalog
+            from p2_dice.parked import capture, outcome
             from p2_dice.prices import case_prices
 
             wiring = base / case["wiring"] if case.get("wiring") else None
@@ -61,6 +62,18 @@ def refresh(
                 if finding is None:
                     raise ValueError("Supply the component, finding type and observation")
                 record_finding(archive, Path(scratch), wiring, *finding)
+            parked = sorted(archive.glob("parked-*.json"))
+            if action == "session":
+                parked.append(capture(archive, Path(scratch)))
+            latest_session = outcome(parked[-1]) if parked else None
+            if action == "session" and latest_session:
+                print(
+                    "Parked emissions read · "
+                    + latest_session["status"]
+                    + "\n"
+                    + latest_session["summary"]
+                )
+                result = int(latest_session["status"] != "complete")
             parts = case_prices(archive, Path(scratch), part if action == "prices" else None)
             lighting = lighting_catalog()
             if action == "lamp":
@@ -96,7 +109,7 @@ def refresh(
                 page = Path(staging) / "dashboard.html"
                 build_console(
                     page,
-                    [base / s for s in case.get("snapshots", [])],
+                    [base / s for s in case.get("snapshots", [])] + parked,
                     wiring,
                     base / case["manual"] if case.get("manual") else None,
                     trips=[base / s for s in case.get("trips", [])],
@@ -105,6 +118,7 @@ def refresh(
                     scans=scans,
                     lighting=lighting,
                     parts=parts,
+                    last_parked_session=latest_session,
                     component_findings=findings(archive),
                     case_observations=symptoms(archive),
                     lamp_warnings=warning_history(archive),
@@ -184,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     observer.add_argument("lamp")
     observer.add_argument("condition", choices=("lit", "out", "intermittent"))
     actions.add_parser("native-symptom").add_argument("symptom")
+    actions.add_parser("native-session")
     actions.add_parser("native-refresh")
     actions.add_parser("native-discover")
     actions.add_parser("native-import").add_argument("trace", type=Path)
@@ -210,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not args.action.startswith("native-"):
             subprocess.run(["/usr/bin/open", str(output)], check=True)
-        if status:
+        if status and action == "discover":
             print("The parked OBD check was incomplete. See the saved report.", file=sys.stderr)
         return status
     except (OSError, ValueError, KeyError, csv.Error, subprocess.CalledProcessError) as error:
