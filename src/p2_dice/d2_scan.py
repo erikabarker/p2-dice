@@ -121,11 +121,12 @@ def import_d2_scan(path: Path) -> ScanReport:
             transaction = active.get(op.request[1])
             if transaction is None:
                 continue
-            negative = data[1:4] == bytes((op.request[1], 0x7F, op.request[2]))
+            opener = bool(kind & 0x80)
+            negative = opener and data[1:4] == bytes((op.request[1], 0x7F, op.request[2]))
             if negative and op.request[1] in unsupported_same_service:
                 # Negatives echo the service but omit the selector.
                 transaction.repeated = True
-            matches = negative or data[1:4] == op.positive
+            matches = negative or (opener and data[1:4] == op.positive)
             # A completed last frame ends this stream. Unrelated later traffic is not its reply.
             last_data = transaction.replies[-1][1][2] if transaction.replies else b""
             continuing = bool(last_data) and not last_data[0] & 0x40

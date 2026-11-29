@@ -171,3 +171,12 @@ def test_terminal_negative_after_different_service_allows_positive_retry(tmp_pat
         "transactions"
     ]
     assert [item["status"] for item in items] == ["unsupported", "invalid_reply", "replied"]
+
+
+def test_final_fragment_dtc_words_can_contain_negative_header_bytes(tmp_path: Path) -> None:
+    other = ECM_REQUEST.replace("ae 11", "ae 12")
+    start = ECM_REPLY.replace("cf 7a", "8f 7a")
+    end = "CAN_HS <--- ID=00800021 data=4c 7a 7f ae 11 00 00 00"
+    supported = scan(tmp_path, other, ECM_REQUEST, start, end)["transactions"][1]
+    assert supported["status"] == "replied"
+    assert supported["result"]["dtcs"] == ["ECM-1234", "ECM-5678", "ECM-7A7F", "ECM-AE11"]
