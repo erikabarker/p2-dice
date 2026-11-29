@@ -15,6 +15,9 @@ p2-dice = "p2_dice.cli:main"
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools.package-data]
+p2_dice = ["console.html", "console.css", "console.js"]
+
 [dependency-groups]
 dev = [
     "pre-commit>=4,<5",

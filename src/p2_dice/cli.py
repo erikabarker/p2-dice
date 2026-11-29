@@ -152,10 +152,46 @@ def main(argv: Sequence[str] | None = None) -> int:
         "import-engine-capture", help="decode DTCs from a saved Windows engine-reader log"
     )
     capture.add_argument("path", type=Path)
+    dashboard = commands.add_parser("module-console", help="build an offline electrical workbench")
+    dashboard.add_argument("output", type=Path, help="new local HTML file")
+    dashboard.add_argument("--snapshot", type=Path, action="append", default=[])
+    dashboard.add_argument("--wiring", type=Path, help="factory component index JSON")
+    dashboard.add_argument("--manual", type=Path, help="matching local wiring PDF")
+    dashboard.add_argument("--cem-trace", type=Path, help="saved CEM identification exchange")
+    dashboard.add_argument("--ecm-trace", type=Path, help="saved Volvo ECM fault-code exchange")
+    for name in ("import-cem-identification", "import-ecm-dtcs"):
+        commands.add_parser(name, help="decode a saved Volvo diagnostic trace").add_argument(
+            "path", type=Path
+        )
     args = parser.parse_args(argv)
 
     if args.command == "import-engine-capture":
         return import_engine_capture(args.path)
+    if args.command in ("module-console", "import-cem-identification", "import-ecm-dtcs"):
+        from p2_dice.cem import import_cem_identification
+        from p2_dice.console import build_console
+        from p2_dice.ecm import import_ecm_dtcs
+
+        try:
+            if args.command == "module-console":
+                records = []
+                if args.cem_trace:
+                    records.append(import_cem_identification(args.cem_trace))
+                if args.ecm_trace:
+                    records.append(import_ecm_dtcs(args.ecm_trace))
+                build_console(args.output, args.snapshot, args.wiring, args.manual, records)
+                print(args.output.resolve())
+            else:
+                importer = (
+                    import_ecm_dtcs
+                    if args.command == "import-ecm-dtcs"
+                    else import_cem_identification
+                )
+                print(json.dumps(importer(args.path), indent=2))
+        except (OSError, ValueError, RecursionError) as error:
+            print(f"{args.command}: {error}", file=sys.stderr)
+            return 2
+        return 0
     try:
         if args.command == "emissions-snapshot":
             return emissions_snapshot()

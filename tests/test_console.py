@@ -1,0 +1,90 @@
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from p2_dice.cli import main
+
+
+def embedded(path: Path) -> dict:
+    match = re.search(
+        r'<script type="application/json" id="case">(.*?)</script>', path.read_text(), re.S
+    )
+    assert match is not None
+    return json.loads(match[1])
+
+
+def test_console_builds_from_an_archived_snapshot_without_inventing_module_identity(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "before.json"
+    report = {
+        k: {"status": "no_reply", "responses": []} for k in ("stored", "pending", "readiness")
+    }
+    source.write_text(
+        json.dumps({"status": "partial", **report, "error": "</script><script>alert(1)</script>"})
+    )
+    output = tmp_path / "console.html"
+    assert main(["module-console", str(output), "--snapshot", str(source)]) == 0
+    data = embedded(output)
+    assert data["captures"] == []
+    assert any(m["code"] == "CEM" for m in data["modules"])
+    assert data["sessions"][0]["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert data["sessions"][0]["data"]["status"] == "partial"
+    assert "<script>alert(1)" not in output.read_text()
+    assert main(["module-console", str(output)]) == 2
+
+
+def test_manual_must_match_index_and_index_cannot_inject_a_local_url(tmp_path: Path) -> None:
+    manual = tmp_path / "book.pdf"
+    manual.write_bytes(b"synthetic manual bytes")
+    index = tmp_path / "index.json"
+    source = {
+        "url": "https://example.org/book.pdf",
+        "local_url": "javascript:alert(1)",
+        "title": "Manual",
+        "page_count": 10,
+        "sha256": hashlib.sha256(manual.read_bytes()).hexdigest(),
+    }
+    index.write_text(
+        json.dumps(
+            {
+                "components": [{"designation": "X", "description": "Example", "pages": [2]}],
+                "source": source,
+            }
+        )
+    )
+    page = tmp_path / "offline.html"
+    args = ["module-console", str(page), "--wiring", str(index)]
+    assert main([*args, "--manual", str(manual)]) == 0
+    assert embedded(page)["wiring"]["source"]["local_url"] == manual.as_uri()
+    manual.write_bytes(b"different")
+    assert (
+        main(
+            [
+                "module-console",
+                str(tmp_path / "bad.html"),
+                "--wiring",
+                str(index),
+                "--manual",
+                str(manual),
+            ]
+        )
+        == 2
+    )
+    remote = tmp_path / "remote.html"
+    assert main(["module-console", str(remote), "--wiring", str(index)]) == 0
+    assert "local_url" not in embedded(remote)["wiring"]["source"]
+
+
+@pytest.mark.parametrize("payload", [{}, {"status": "complete", "stored": 4}, []])
+def test_invalid_snapshot_returns_error_without_creating_output(
+    tmp_path: Path, payload: object
+) -> None:
+    raw = tmp_path / "log.json"
+    raw.write_text(json.dumps(payload))
+    output = tmp_path / "console.html"
+    assert main(["module-console", str(output), "--snapshot", str(raw)]) == 2
+    assert not output.exists()

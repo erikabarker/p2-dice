@@ -1,0 +1,91 @@
+"""Build a self-contained, local case view from saved diagnostic records."""
+
+import hashlib
+import json
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def _load(path: Path) -> tuple[dict, str]:
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} must contain a JSON object")
+    return data, hashlib.sha256(raw).hexdigest()
+
+
+def _snapshot(path: Path) -> dict:
+    data, digest = _load(path)
+    if data.get("status") not in ("complete", "partial"):
+        raise ValueError(f"{path.name} is not an emissions snapshot")
+    for key in ("stored", "pending", "readiness"):
+        item = data.get(key)
+        if not isinstance(item, dict) or not isinstance(item.get("responses", []), list):
+            raise ValueError(f"{path.name} has an invalid {key} section")
+        if any(not isinstance(row, dict) for row in item.get("responses", [])):
+            raise ValueError(f"{path.name} has invalid {key} response records")
+    return {"name": path.name, "sha256": digest, "data": data}
+
+
+def build_console(
+    output: Path,
+    snapshots: list[Path],
+    wiring: Path | None = None,
+    manual: Path | None = None,
+    captures: list[dict] | None = None,
+) -> None:
+    from p2_dice.modules import MODULES
+
+    index = None
+    if manual and not wiring:
+        raise ValueError("Supply a wiring index for the selected manual")
+    if wiring:
+        index, _ = _load(wiring)
+        source = index.get("source")
+        if not isinstance(source, dict) or not isinstance(index.get("components"), list):
+            raise ValueError("Invalid wiring index")
+        source.pop("local_url", None)
+        url = urlsplit(str(source.get("url", "")))
+        count = source.get("page_count")
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or type(count) is not int
+            or count < 1
+        ):
+            raise ValueError("Invalid wiring manual source")
+        for item in index["components"]:
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(k), str) for k in ("designation", "description")
+            ):
+                raise ValueError("Invalid wiring component")
+            pages = item.get("pages")
+            if not isinstance(pages, list) or any(
+                type(page) is not int or not 1 <= page <= count for page in pages
+            ):
+                raise ValueError("Invalid wiring page reference")
+        if manual:
+            with manual.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != source.get("sha256"):
+                    raise ValueError("The PDF does not match the indexed manual")
+            source["local_url"] = manual.resolve().as_uri()
+
+    payload = {
+        "modules": MODULES,
+        "wiring": index,
+        "captures": captures or [],
+        "sessions": [_snapshot(path) for path in snapshots],
+    }
+    assets = files("p2_dice")
+    template = assets.joinpath("console.html").read_text(encoding="utf-8")
+    template = template.replace(
+        "__CONSOLE_STYLE__", assets.joinpath("console.css").read_text(encoding="utf-8")
+    )
+    template = template.replace(
+        "__CONSOLE_SCRIPT__", assets.joinpath("console.js").read_text(encoding="utf-8")
+    )
+    encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    html = template.replace("__CASE_DATA__", encoded)
+    with output.open("x", encoding="utf-8") as stream:
+        stream.write(html)
