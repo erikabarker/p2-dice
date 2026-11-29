@@ -4,7 +4,7 @@ A macOS diagnostic workbench for the 2004 Volvo XC70 on the P2 platform. Browse 
 
 ## Open the electrical workbench
 
-The [Finder launcher](docs/mac-workbench.md) opens a private vehicle case, imports a mixed Volvo diagnostic trace, or runs a parked read of standard OBD signal availability. A case retains previous results across sessions. The network view shows named Volvo replies, anonymous emissions responders, and the model's factory network reference.
+Open the native SwiftUI app from Finder to explore the vehicle plan, inspect a controller and replay saved activity. The app can import Volvo traces or check standard OBD signals through a parked DiCE. Named Volvo replies, anonymous emissions sources and the factory catalog each have their own evidence. [Set up the Mac app](docs/mac-workbench.md)
 
 Generate a local HTML file, then open it in a browser. Arguments are optional after the output path. Supply snapshots in chronological order for the readiness comparison. The output must be a new file and includes private diagnostic data and local links when supplied.
 

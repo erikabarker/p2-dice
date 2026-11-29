@@ -1,15 +1,27 @@
-# Mac vehicle workbench
+# XC70 Workbench for Mac
 
-The Finder app uses the local project's Python environment. Build it once after `uv sync --locked`. The checkout and environment must stay at the same paths. Opening the archive and importing a trace both work away from the vehicle.
+Open the app from Finder. The vehicle plan shows 11 controller locations from the 2004 factory wiring manual. Select a pin to see the controller's function, read capabilities, archived replies and factory location drawing. The colored lines show how controllers share the high- and low-speed networks. Use the manual to find the physical harness. The searchable catalog includes 22 controller references across vehicle configurations.
 
-Create a private folder and save a JSON file named `workbench-case.json` there. Set `archive` to an absolute path for the case's raw capture directory. Optional `snapshots` and `trips` are arrays of absolute file paths. Optional `wiring`, `manual` and `fills` are individual paths. The adjacent `electrical-workbench.html` is generated on each use.
+**Replay archive** displays saved diagnostic activity. **Import trace** accepts a supported [D2 text trace](d2-scan.md) recorded from the case vehicle. A matching request and validated reply can identify CEM hardware or report ME7 faults. Reimporting identical bytes preserves one copy of the original trace.
+
+**Parked signal check** reads the standard OBD signals advertised by each responding source. The program keeps partial replies and unknowns. Confirming the installed Volvo controller inventory still requires manufacturer-specific replies from the vehicle.
+
+**Ask agent** sends a question and selected diagnostic context through the chosen local Codex or Claude command-line client. It requires that client's supported subscription sign-in. A question can consume plan usage. Reading the archive, browsing controller diagrams and importing traces work offline.
+
+## Build for a private case
+
+Install the Xcode command-line tools and run `uv sync --locked` in this checkout. In a private folder, save a file named `workbench-case.json`. A minimal case starts with:
+
+```json
+{"archive": "scans"}
+```
+
+Optional `snapshots` and `trips` contain ordered lists of files. Optional `wiring`, `manual` and `fills` each name one file. Relative paths resolve from the case folder. Keep the case, its archives and its exported report outside the source checkout.
 
 ```sh
 uv run --locked python -m p2_dice.case_app /absolute/private/workbench-case.json install '/absolute/private/XC70 Workbench.app'
 ```
 
-- **Open vehicle workbench** rebuilds the dashboard from the case archive. It displays controller hardware identity, fault-code replies and the model reference separately. Controller pages distinguish available Mac operations, factory features, maintenance checks and proposed experiments.
-- **Import Volvo trace from this car** accepts a supported [D2 text trace](d2-scan.md) from the selected car. The case stores the original bytes by digest. Reimporting identical bytes adds no duplicate. A CEM identification or ME7 fault-code result requires a matching request and validated response. An unanswered request can also be reviewed. Trace ownership is supplied by the operator.
-- **Check OBD signals while parked** requires a connected DiCE and an explicit confirmation. The probe asks responding sources which standard signals they advertise and saves the responses, including partial checks. Standard OBD source addresses are kept separate from named Volvo identities. This operation does not enumerate body or transmission modules by name.
+Installation compiles a local SwiftUI/AppKit executable, prepares the case and signs the bundle for local use. The app uses the Python environment and case file selected at build time. Keep both at their original paths or rebuild the app for their new locations. The adjacent `dashboard-data.json` feeds the native window. The standalone `electrical-workbench.html` also includes trip and fuel-receipt analysis.
 
-To build a standalone report directly, supply `--d2-scan EXCERPT` (repeatable) or `--discovery REPORT.json` to `p2-dice module-console`. The manufacturer-specific live network connection still needs verification on a target car. A controller's presence, an advertised diagnostic variable and a successful measurement are separate observations.
+The vehicle illustration was generated for this project. The pin locations use the local factory manual, TP 3971202, PDF pages 215 and 217–220. Each pin links to its own source page when the case contains the indexed manual.

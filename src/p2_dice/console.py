@@ -1,5 +1,6 @@
 """Build a self-contained, local case view from saved diagnostic records."""
 
+import base64
 import hashlib
 import json
 import os
@@ -134,6 +135,7 @@ def build_console(
     fills: Path | None = None,
     discovery: Path | list[Path] | None = None,
     scans: list[Path] | None = None,
+    native_snapshot: Path | None = None,
 ) -> None:
     from p2_dice.capabilities import controller_capabilities
     from p2_dice.fill_log import fill_intervals
@@ -211,12 +213,23 @@ def build_console(
     assets = files("p2_dice")
     template = assets.joinpath("console.html").read_text(encoding="utf-8")
     template = template.replace(
+        "__VEHICLE_ART__",
+        base64.b64encode(assets.joinpath("xc70-plan.webp").read_bytes()).decode("ascii"),
+    )
+    template = template.replace(
+        "__MAP_SCRIPT__", assets.joinpath("console-map.js").read_text(encoding="utf-8")
+    )
+    template = template.replace(
         "__CONSOLE_STYLE__", assets.joinpath("console.css").read_text(encoding="utf-8")
     )
     template = template.replace(
         "__CONSOLE_SCRIPT__", assets.joinpath("console.js").read_text(encoding="utf-8")
     )
     encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    if native_snapshot:
+        with native_snapshot.open("x", encoding="utf-8") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(encoded)
     html = template.replace("__CASE_DATA__", encoded)
     with output.open("x", encoding="utf-8") as stream:
         os.fchmod(stream.fileno(), 0o600)

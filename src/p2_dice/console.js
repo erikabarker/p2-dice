@@ -114,6 +114,7 @@ function switchView(i, q = "", initialSelection = 0) {
 function renderNetwork() {
 	const panel = el("network");
 	panel.replaceChildren();
+	renderVehicleOverview(panel);
 	const count = new Set(captures.map((record) => record.module)).size;
 	add(panel, "h2", "Saved vehicle evidence");
 	add(panel, "p", count + " controllers with Volvo-specific replies in the supplied traces.", "sub");
