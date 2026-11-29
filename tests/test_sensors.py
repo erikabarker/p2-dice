@@ -48,6 +48,36 @@ def test_single_session_reads_only_advertised_pids_once_per_bus_for_both_respond
     assert all(r["status"] == "not_advertised" for r in report["readings"] if "value" not in r)
 
 
+def test_oxygen_measurements_use_full_frame_but_only_the_specified_field() -> None:
+    link = snapshot_script(
+        [
+            ("01 00", response("41 00 00 00 08 01")),
+            ("01 20", response("41 20 00 00 10 00")),
+            ("01 15", response("41 15 A0 FE")),
+            ("01 34", response("41 34 80 00 FF FE")),
+        ]
+    )
+    report = read_sensors(link)
+    observed = {r["pid"]: r for r in report["readings"] if "value" in r}
+    assert not link.steps
+    assert report["status"] == "complete"
+    assert (observed["15"].get("value"), observed["15"]["unit"]) == (0.8, "V")
+    assert (observed["34"].get("value"), observed["34"]["unit"]) == (1.0, "ratio")
+    assert "80 00 ff fe" in observed["34"].get("raw", [])[0]
+    link = snapshot_script(
+        [
+            ("01 00", response("41 00 00 00 08 01")),
+            ("01 20", response("41 20 00 00 10 00")),
+            ("01 15", response("41 15 A0")),
+            ("01 34", response("41 34 80 00")),
+        ]
+    )
+    rows = {r["pid"]: r for r in read_sensors(link)["readings"]}
+    assert all(
+        rows[pid]["status"] == "invalid_length" and "value" not in rows[pid] for pid in ("15", "34")
+    )
+
+
 def test_conflict_on_one_source_keeps_other_values_and_pending_stops_next_query() -> None:
     link = snapshot_script(
         [

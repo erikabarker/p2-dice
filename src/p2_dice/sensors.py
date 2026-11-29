@@ -22,11 +22,17 @@ _CHANNELS = (
     (0x0F, "intake_c", 1, 1.0, -40),
     (0x11, "throttle_pct", 1, 100 / 255, 0),
     (0x4C, "commanded_throttle_pct", 1, 100 / 255, 0),
+    (0x15, "oxygen_2_voltage_v", 2, 0.005, 0),
+    (0x34, "oxygen_1_equivalence_ratio", 4, 1 / 32768, 0),
     (0x42, "module_voltage_v", 2, 0.001, 0),
     (0x49, "pedal_d_pct", 1, 100 / 255, 0),
     (0x4A, "pedal_e_pct", 1, 100 / 255, 0),
 )
+# These PIDs include a second field (trim or current) after the measured value.
+_VALUE_BYTES = {0x15: 1, 0x34: 2}
 _LABELS = {
+    "oxygen_2_voltage_v": ("Oxygen sensor 2 voltage", "V"),
+    "oxygen_1_equivalence_ratio": ("Oxygen sensor 1 measured equivalence ratio", "ratio"),
     "speed_kph": ("Vehicle speed", "km/h"),
     "rpm": ("Engine speed", "rpm"),
     "load_pct": ("Calculated engine load", "%"),
@@ -120,7 +126,8 @@ def read_sensors(link: _BulkLink) -> SensorReport:
                     else:
                         row["status"], data, _ = signal_payload(finals, width)
                         if data is not None:
-                            row["value"] = int.from_bytes(data, "big") * factor + offset
+                            value_bytes = data[: _VALUE_BYTES.get(pid, width)]
+                            row["value"] = int.from_bytes(value_bytes, "big") * factor + offset
                 if pending:
                     raise TimeoutError(
                         "A sensor reply remains pending. Remaining signals were not requested."

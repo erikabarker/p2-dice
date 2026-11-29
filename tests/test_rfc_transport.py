@@ -368,6 +368,8 @@ def test_trip_transport_accepts_only_the_fixed_standard_pid_set(native: ModuleTy
         0x0F,
         0x10,
         0x11,
+        0x15,
+        0x34,
         0x42,
         0x49,
         0x4A,
