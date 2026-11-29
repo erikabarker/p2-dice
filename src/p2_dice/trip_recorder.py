@@ -104,12 +104,20 @@ def record_trip(
                 if any(frame[3] == 0x7F for frame in selected):
                     record["status"] = "negative_response"
                     return None
-                values = {frame[5:-1] for frame in selected}
+                values: set[bytes] = set()
+                for frame in selected:
+                    data = frame[5:-1]
+                    if size in (1, 2) and len(data) == 4 and not any(data[size:]):
+                        record["zero_fill_bytes"] = 4 - size
+                        data = data[:size]
+                    if len(data) != size:
+                        record["status"] = "invalid_length"
+                        raise ValueError(f"PID {pid:02X} requires {size} data bytes")
+                    values.add(data)
                 if len(values) != 1:
+                    record["status"] = "conflicting_reply"
                     raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
                 data = values.pop()
-                if len(data) != size:
-                    raise ValueError(f"PID {pid:02X} requires {size} data bytes")
                 record["status"] = "replied"
                 return data
 

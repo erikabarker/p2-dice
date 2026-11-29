@@ -37,3 +37,21 @@ inventing distance or MPG. Corrupt files still report validation errors. Hardwar
 and road performance require a separately authorized observation; tests use only
 synthetic USB replies. Configure recording before driving and leave interaction
 to a passenger or a parked stop.
+
+## Scalar response compatibility
+
+Trip recording accepts the defined one- or two-byte data for its fixed scalar
+PIDs (04, 0C, 0D, 10, 5E). It also accepts exactly four data bytes when every byte
+after that scalar's defined width is zero. This narrow compatibility tolerance
+handles an observed zero-filled response; it is not a claim that arbitrary ISO
+9141 replies may be padded. Support bitmaps still require exactly four bytes.
+Other lengths, nonzero trailing bytes and conflicting scalar values stop the
+recording. Equivalent short and zero-filled replies agree after normalization.
+Raw frames remain unchanged; the per-query record notes `zero_fill_bytes`.
+
+[SAE J1979 APR2002, public reproduction](https://www.pgmfi.org/files/sae_obdii_j1979_200204.pdf),
+section 4.2.2.1 and table 17, defines PID-dependent ISO 9141 message lengths and
+conditional data bytes. It does not establish this compatibility exception.
+The [PID units table](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979)
+supplies the scalar widths and scales. These are metric signals; fuel remains
+unavailable unless the selected responder supports and returns PID 5E.

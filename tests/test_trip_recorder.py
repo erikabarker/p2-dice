@@ -106,7 +106,9 @@ def test_corrupt_signal_stops_without_losing_prior_rows() -> None:
     with pytest.raises(ValueError, match="requires 1"):
         record_trip(link, output, source=0x12, samples=1)
     assert [row["status"] for row in rows(output)] == ["support", "error"]
-    assert json.loads(rows(output)[-1]["raw_json"])["0D"]["raw_frames"]
+    detail = json.loads(rows(output)[-1]["raw_json"])["0D"]
+    assert detail["raw_frames"]
+    assert detail["status"] == "invalid_length"
     assert link.writes[-4:] == _RELEASE
 
 
@@ -229,4 +231,88 @@ def test_slowest_supported_cadence_keeps_short_single_pid_request_gaps(
     assert requests[-1] - requests[-2] == pytest.approx(4)
     assert requests[-1] - requests[-2] < 5
     assert [row["speed_kph"] for row in rows(output)[1:]] == ["100.0", "100.0"]
+    assert not link.steps
+
+
+@pytest.mark.parametrize(
+    ("pid", "data", "name", "expected"),
+    [
+        (0x0D, "00", "speed_kph", 0),
+        (0x0D, "32", "speed_kph", 50),
+        (0x5E, "00 c8", "fuel_rate_lph", 10),
+        (0x10, "04 d2", "maf_gps", 12.34),
+        (0x0C, "1f 40", "rpm", 2000),
+        (0x04, "80", "load_pct", 12800 / 255),
+    ],
+)
+def test_known_scalars_accept_only_four_byte_zero_fill_and_keep_raw(
+    pid: int, data: str, name: str, expected: float
+) -> None:
+    size = len(bytes.fromhex(data))
+    obd = f"41 {pid:02x} {data}" + " 00" * (4 - size)
+    queries = [
+        (request, response(obd) if request == f"01 {pid:02x}" else reply)
+        for request, reply in sample()
+    ]
+    link = snapshot_script(support() + queries)
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=1)
+    row = rows(output)[1]
+    assert float(row[name]) == pytest.approx(expected)
+    detail = json.loads(row["raw_json"])[f"{pid:02X}"]
+    assert detail["status"] == "replied"
+    assert detail["zero_fill_bytes"] == 4 - size
+    assert bytes.fromhex(detail["raw_frames"][0])[3:-1] == bytes.fromhex(obd)
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+def test_equal_short_and_zero_filled_replies_agree_after_normalization() -> None:
+    speed = response("41 0d 32") + response("41 0d 32 00 00 00")
+    link = snapshot_script(support() + sample(speed=speed))
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=1)
+    row = rows(output)[1]
+    assert row["speed_kph"] == "50.0"
+    assert len(json.loads(row["raw_json"])["0D"]["raw_frames"]) == 2
+    assert not link.steps
+
+
+@pytest.mark.parametrize(
+    "data",
+    ["", "01 00", "01 00 00", "01 00 00 01", "01 00 00 00 00"],
+)
+def test_other_scalar_lengths_or_nonzero_fill_remain_invalid(data: str) -> None:
+    link = snapshot_script([*support(), ("01 0d", response("41 0d " + data))])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="requires 1"):
+        record_trip(link, output, source=0x12, samples=1)
+    detail = json.loads(rows(output)[-1]["raw_json"])["0D"]
+    assert detail["status"] == "invalid_length"
+    assert detail["raw_frames"]
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+def test_conflicting_short_and_padded_values_remain_invalid() -> None:
+    speed = response("41 0d 32") + response("41 0d 33 00 00 00")
+    link = snapshot_script([*support(), ("01 0d", speed)])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="Conflicting"):
+        record_trip(link, output, source=0x12, samples=1)
+    detail = json.loads(rows(output)[-1]["raw_json"])["0D"]
+    assert detail["status"] == "conflicting_reply"
+    assert len(detail["raw_frames"]) == 2
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+@pytest.mark.parametrize("bitmap", ["10 19 00", "10 19 00 00 00"])
+def test_support_bitmap_keeps_exact_four_byte_requirement(bitmap: str) -> None:
+    link = snapshot_script([("01 00", response("41 00 " + bitmap))])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="requires 4"):
+        record_trip(link, output, source=0x12, samples=1)
+    assert json.loads(rows(output)[-1]["raw_json"])["00"]["status"] == "invalid_length"
+    assert link.writes[-4:] == _RELEASE
     assert not link.steps
