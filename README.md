@@ -42,7 +42,7 @@ Each mode has one status. `replied` with an empty `dtcs` list means the module c
 | Decode a saved adapter firmware-version reply | Offline parser tested with synthetic command `0x04` frames. No native firmware reply captured. |
 | Read adapter firmware version | The native macOS command is unimplemented. |
 | Decode a saved Windows ISO 9141-2 engine-code capture | One real capture decoded offline. Its result matched the separately saved baseline. |
-| Read a vehicle ECU natively from macOS | Unverified. |
+| Read a vehicle ECU natively from macOS | On one P2 vehicle, the CLI completed a live ISO 9141-2 stored-code request, validated the ECU reply and received all four cleanup acknowledgements. |
 
 The USB device release field (`bcdDevice`) is vendor-defined. Reporting that field does not establish the installed DiCE firmware version. The inventory reads USB descriptors without opening a vehicle-network channel.
 

@@ -76,6 +76,13 @@ class _Session:
     def stored(self, channel: int) -> tuple[int, list[str]]:
         if self.buffer:
             raise ValueError("DiCE data buffered before Mode 03 request")
+        try:
+            queued = self.link.read(20)
+        except TimeoutError:
+            pass
+        else:
+            self.buffer.extend(queued)
+            raise ValueError("DiCE IN endpoint was active before Mode 03 request")
         # A freshly allocated channel starts at tag zero. This is its only transmission.
         deadline = monotonic() + 3.0
         self.send(bytes((0x84, channel)) + bytes.fromhex("08 00 00 00 68 6a f1 03"))
@@ -84,7 +91,7 @@ class _Session:
         for _ in range(64):
             event = self.frame(deadline, "Waiting for Mode 03 confirmation and ECU reply")
             if len(event) >= 8 and event[0] == 0x85 and event[6] == channel and event[7] & 4:
-                if len(event) != 12:
+                if len(event) != 12 or event[2:4] != b"\x0a\x00":
                     raise ValueError("Malformed ISO 9141 transmit confirmation")
                 if event[4:6] != b"\0\0":
                     continue
@@ -103,7 +110,7 @@ class _Session:
 def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
     """Return the first confirmed Mode 03 response as ECU source and stored codes."""
     session = _Session(link)
-    opened = started = False
+    open_attempted = start_attempted = False
     channel = filter_id = None
     primary = None
     errors: list[str] = []
@@ -119,8 +126,8 @@ def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
     try:
         if session.command(b"\x00", 5)[2:] != bytes((1, 1, 24)):
             raise ValueError("Unsupported DiCE RFC version")
+        open_attempted = True
         session.command(b"\x50", 2)
-        opened = True
         channel = session.command(b"\x30\x00", 3)[2]
         for key, value in ((0, 10400), (4, 1), (2, 1), (1, 1), (0x1A, 0)):
             session.command(
@@ -128,8 +135,8 @@ def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
                 2,
                 optional_status=key == 0x1A,
             )
+        start_attempted = True
         session.command(bytes((0x32, channel)), 2)
-        started = True
         if int.from_bytes(session.command(bytes((0x37, channel)), 4)[2:], "little") == 0:
             raise OSError("DiCE has no ISO 9141 transmit capacity")
         filter_id = session.command(bytes((0x3B, channel, 1)) + bytes(24), 3)[2]
@@ -143,9 +150,9 @@ def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
         if channel is not None:
             if filter_id is not None:
                 release(bytes((0x3C, channel, filter_id)))
-            if not started or release(bytes((0x33, channel))):
+            if not start_attempted or release(bytes((0x33, channel))):
                 release(bytes((0x31, channel)))
-        if opened:
+        if open_attempted:
             release(b"\x51")
         if errors:
             details = "DiCE cleanup unconfirmed (" + ", ".join(errors) + ")"

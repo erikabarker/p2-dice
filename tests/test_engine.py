@@ -26,7 +26,10 @@ def event(data: bytes, *, confirm: bool = False, tag: int = 0) -> bytes:
 
 
 class ScriptedLink:
-    def __init__(self, steps: list[tuple[bytes, bytes]]) -> None:
+    def __init__(
+        self, steps: list[tuple[bytes, bytes]], *, after_init: bytes | None = None
+    ) -> None:
+        self.after_init = after_init
         self.steps = deque(steps)
         self.pending: deque[bytes] = deque()
         self.writes: list[bytes] = []
@@ -38,6 +41,9 @@ class ScriptedLink:
         if response:
             # Split the length and checksum across USB reads, including coalesced events.
             self.pending.extend((response[:2], response[2:]))
+
+        if expected[0] == 0x86 and self.after_init is not None:
+            self.pending.append(self.after_init)
 
     def read(self, timeout_ms: int) -> bytes:
         assert 0 < timeout_ms <= 6000
@@ -133,6 +139,15 @@ def test_corrupt_vehicle_reply_fails_and_still_closes_the_session() -> None:
     assert link.writes[-4:] == _RELEASE
 
 
+def test_malformed_confirmation_length_invalidates_transaction() -> None:
+    confirmation = bytearray(event(b"", confirm=True))
+    confirmation[2:4] = b"\xff\xff"
+    link = ScriptedLink(script(packet(bytes(confirmation)) + ecu_reply()))
+    with pytest.raises(ValueError, match="transmit confirmation"):
+        read_stored_codes(link)
+    assert link.writes[-4:] == _RELEASE
+
+
 def test_optional_interpreter_status_allows_normal_iso9141_read() -> None:
     steps = script(packet(event(b"", confirm=True)) + ecu_reply())
     req, _ = steps[7]
@@ -223,4 +238,31 @@ def test_event_buffered_before_mode03_aborts_without_querying_car(prefix_length:
         read_stored_codes(link)
     assert _REQUEST not in link.writes
     assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+@pytest.mark.parametrize("queued", [ecu_reply(), b""])
+def test_separate_pre_request_usb_packet_prevents_transmission(queued: bytes) -> None:
+    steps = [(req, resp) for req, resp in script(b"") if req != _REQUEST]
+    link = ScriptedLink(steps, after_init=queued)
+    with pytest.raises(ValueError, match="endpoint was active before Mode 03"):
+        read_stored_codes(link)
+    assert _REQUEST not in link.writes
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+@pytest.mark.parametrize(("command", "release"), [(0x50, _RELEASE[3:]), (0x32, _RELEASE[1:])])
+def test_lost_setup_ack_releases_possibly_acquired_resource(
+    command: int, release: list[bytes]
+) -> None:
+    steps = script(b"")
+    index = next(i for i, (req, _) in enumerate(steps) if req[0] == command)
+    steps[index:] = [(steps[index][0], b"")] + [
+        (req, packet(bytes((req[0], 0)))) for req in release
+    ]
+    link = ScriptedLink(steps)
+    with pytest.raises(TimeoutError, match=f"0x{command:02x}"):
+        read_stored_codes(link)
+    assert link.writes[-len(release) :] == release
     assert not link.steps
