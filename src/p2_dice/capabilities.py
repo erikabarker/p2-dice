@@ -35,6 +35,7 @@ _READS = {
         "Saved compatible Volvo petrol ECM fault-code exchange import.",
     ),
     "CEM": ("Saved compatible CEM hardware part-number exchange import.",),
+    "TCM": ("Saved compatible transmission controller identification reply import.",),
 }
 
 _PREFERENCES: dict[str, tuple[Candidate, ...]] = {

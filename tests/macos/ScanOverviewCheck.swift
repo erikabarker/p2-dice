@@ -19,6 +19,39 @@ struct ScanOverviewCheck {
     precondition(rows[7].outcome == "Replied · ECM-1234")
     precondition(data.scan_batches[1].data.transactions.allSatisfy { $0.read != .ecm })
     precondition(data.namedD2Replies == ["CEM", "ECM"])
+    typealias Report = ReportArchive.ShopReport
+    let shop = Report(date: "2000-04-01", source: "Overview", modules: [
+      .init(module: "CEM", codes: [.init(code: "CEM-0100", description: "Shop finding")]),
+      .init(module: "TCM", codes: [])
+    ])
+    let enginePage = Report(date: "2000-04-01", source: "Engine page", modules: [
+      .init(module: "ECM", codes: [.init(code: "ECM-9999", description: "Older finding")])
+    ])
+    let older = Report(date: "1999-01-01", source: "Earlier visit", modules: [
+      .init(module: "TCM", codes: [.init(code: "TCM-5555", description: "Older finding")])
+    ])
+    let attempt = ParkedControllerRead(started_at: .distantPast, operations: [
+      .init(module: "CEM", status: "replied", summary: "CEM replied"),
+      .init(module: "ECM", status: "no_reply", summary: "Engine did not reply"),
+    ], replies: [rows[0].result!])
+    let grid = ModuleEvidence.rows(reports: [shop, enginePage, older], read: attempt,
+      archivedReplies: data.validatedD2Replies)
+    precondition(grid.map(\.id) == ["CEM", "ECM", "TCM"])
+    precondition(grid[0].hardware == "1234567" && grid[0].faults == "Not tested")
+    precondition(grid[1].faults == "No reply" && grid[1].history[0].row.codes[0].code == "ECM-9999")
+    precondition(grid[2].faults == "Not tested" && grid[2].history.map { $0.row.codes.count } == [0, 1])
+    precondition(grid[2].history.map(\.date) == ["2000-04-01", "1999-01-01"])
+    let rawTCM = try JSONDecoder().decode(CaseData.Capture.self, from: Data(
+      #"{"module":"TCM","status":"identification_reply","protocol":"volvo_d2","evidence":"imported_trace","response_can_id":"0x00800005","identification":null,"dtcs":null}"#.utf8))
+    let transmission = ParkedControllerRead(started_at: .distantPast,
+      operations: [.init(module: "TCM", status: "replied", summary: "TCM replied")], replies: [rawTCM])
+    let tcm = ModuleEvidence.rows(reports: [shop], read: transmission, archivedReplies: []).first!
+    precondition(tcm.id == "TCM" && tcm.hardware == "Identification reply · Part number undecoded")
+    precondition(tcm.faults == "Not tested" && tcm.history[0].row.codes.isEmpty)
+    let archived = ModuleEvidence.rows(reports: [], read: nil, archivedReplies: data.validatedD2Replies + [rawTCM])
+    precondition(archived.first { $0.id == "TCM" }?.hardware == "Not tested\nEarlier trace · Identification reply")
+    precondition(archived.first { $0.id == "CEM" }?.hardware.contains("Earlier trace · 1234567") == true)
+    precondition(archived.first { $0.id == "ECM" }?.faults == "Not tested")
     precondition(data.individualD2Reads.map(\.trace_sha256) == ["individual"])
   }
 }

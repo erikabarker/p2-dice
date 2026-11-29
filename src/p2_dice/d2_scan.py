@@ -9,6 +9,7 @@ from typing import TypedDict
 from p2_dice.cem import CEM_IDENTIFICATION_REQUEST, decode_cem_identification
 from p2_dice.d2_trace import read_excerpt, records
 from p2_dice.ecm import ECM_DTCS_REQUEST, decode_ecm_dtcs
+from p2_dice.tcm import TCM_IDENTIFICATION_REQUEST, TCM_REPLY_ID, decode_tcm_identification
 
 type Frame = tuple[bool, int, bytes]
 
@@ -30,8 +31,16 @@ _CEM = _Operation(
     decode_cem_identification,
 )
 _ECM = _Operation("ecm_dtcs", ECM_DTCS_REQUEST, 0x00800021, b"\x7a\xee\x11", decode_ecm_dtcs)
-_BY_TARGET = {op.request[1]: op for op in (_CEM, _ECM)}
-_BY_REPLY = {op.reply_id: op for op in (_CEM, _ECM)}
+_TCM = _Operation(
+    "tcm_identification",
+    TCM_IDENTIFICATION_REQUEST,
+    TCM_REPLY_ID,
+    b"\x6e\xf9\xf0",
+    decode_tcm_identification,
+)
+_OPERATIONS = (_CEM, _ECM, _TCM)
+_BY_TARGET = {op.request[1]: op for op in _OPERATIONS}
+_BY_REPLY = {op.reply_id: op for op in _OPERATIONS}
 
 
 @dataclass

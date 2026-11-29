@@ -201,3 +201,75 @@ def test_final_fragment_dtc_words_can_contain_negative_header_bytes(tmp_path: Pa
 def test_candump_rejects_ambiguous_or_incomplete_evidence(tmp_path: Path, second: str, error: str):
     with pytest.raises(ValueError, match=error):
         scan(tmp_path, "(1.000000) can0 000FFFFE#CB7AAE1100000000", second)
+
+
+TCM_QUERY = "CAN_HS ---> ID=000ffffe data=cb 6e b9 f0 00 00 00 00"
+
+
+def tcm_frame(payload: str) -> str:
+    return "CAN_HS <--- ID=00800005 data=" + payload
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        ["cc 6e f9 f0 01 ff ff ff"],
+        ["cf 6e f9 f0 01 02 03 04"],
+        ["8f 6e f9 f0 01 02 03 04", "49 fe ff ff ff ff ff ff"],
+        [
+            "8f 6e f9 f0 01 02 03 04",
+            *(f"{8 + (i % 8):02x} aa aa aa aa aa aa aa" for i in range(1, 31)),
+            "4f 01 02 03 04 05 06 07",
+        ],
+    ],
+)
+def test_tcm_identification_proves_a_reply_without_inventing_part_or_faults(
+    tmp_path: Path, frames: list[str]
+) -> None:
+    outcome = scan(tmp_path, TCM_QUERY, *map(tcm_frame, frames))["transactions"][0]
+    assert outcome["operation"] == "tcm_identification"
+    assert outcome["status"] == "replied"
+    assert outcome["reply_records"] == list(range(2, len(frames) + 2))
+    result = outcome["result"]
+    assert result["module"] == "TCM"
+    assert result["status"] == "identification_reply"
+    assert result["response_can_id"] == "0x00800005"
+    assert result["identification"] is None
+    assert result["dtcs"] is None
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        ["cb 6e f9 f0 00 00 00 00"],
+        ["8f 6e f9 f0 01 02 03 04"],
+        ["8f 6e f9 f0 01 02 03 04", "0a 01 02 03 04 05 06 07", "49 01 00 00 00 00 00 00"],
+        ["8f 6e f9 f0 01 02 03 04", "48 00 00 00 00 00 00 00"],
+        [
+            "8f 6e f9 f0 01 02 03 04",
+            *(f"{8 + (i % 8):02x} aa aa aa aa aa aa aa" for i in range(1, 32)),
+            "49 00 00 00 00 00 00 00",
+        ],
+    ],
+)
+def test_incomplete_or_malformed_tcm_fragment_fails(tmp_path: Path, frames: list[str]) -> None:
+    item = scan(tmp_path, TCM_QUERY, *map(tcm_frame, frames))["transactions"][0]
+    assert item["status"] == "invalid_reply"
+    assert "result" not in item
+
+
+def test_tcm_trace_requires_direction_target_and_selector(tmp_path: Path) -> None:
+    answer = tcm_frame("cc 6e f9 f0 01 00 00 00")
+    other_ecu = answer.replace("00800005", "00800007")
+    other_block = answer.replace("6e f9 f0", "6e f9 f1")
+    assert scan(tmp_path, answer)["transactions"] == []
+    row = scan(tmp_path, TCM_QUERY, other_ecu, other_block)["transactions"][0]
+    assert row["status"] == "unanswered"
+    with pytest.raises(ValueError, match="locally transmitted"):
+        scan(
+            tmp_path,
+            "(2.000000) hs0 000FFFFE#CB6EB9F000000000",
+            "(2.000001) hs0 00800005#CC6EF9F001000000 T",
+        )
+    with pytest.raises(ValueError, match="eight data bytes"):
+        scan(tmp_path, "(2.000000) hs0 00800005#CC6EF9F001")

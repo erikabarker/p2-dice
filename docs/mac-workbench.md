@@ -58,7 +58,9 @@ The North American [2004 XC70 owner’s manual](https://manuals.plus/m/8a580807e
 
 ## Where to find a whole-car readout
 
-**Historical shop scans** in Scan results lists each shop report by source and
+The module comparison in **Scan results** puts each module’s dated shop fault counts and the latest parked hardware-ID and fault-read outcomes in one row. Expand a dated count to see the codes, descriptions and source. A missing reply and a check that was never requested have separate labels. Only modules with case evidence appear.
+
+**Historical shop scans by source** lists each shop report by source and
 date. Expand a controller to read its reported faults. An explicit empty list
 means the shop recorded zero codes. The unlisted group identifies catalog
 controllers the report did not cover. These observations stay separate from the
@@ -73,7 +75,7 @@ archive. Enter the report date, source, and only the modules it actually lists.
 
 **Vehicle plan → Scan results** shows named replies from imported Volvo D2
 traces. This version decodes central electronics (CEM) identification and
-the supported petrol engine controller (ECM) trouble-code reply. A missing
+the supported petrol engine controller (ECM) trouble-code reply. It can also recognize an early-P2 transmission controller (TCM) identification reply. Its part number and faults remain unread. A missing
 reply leaves that module's installation and fault status unresolved.
 
 For broader coverage with this DiCE, the free personal VDASH tier includes

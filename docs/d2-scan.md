@@ -4,6 +4,8 @@
 
 Each transmission to the extended diagnostic request identifier starts a transaction. The report keeps request order and counts CAN records from one, regardless of the number of text lines in the recording. A [CEM hardware identification read](cem-identification.md) or [ME7 DTC read](ecm-dtc-traces.md) contributes a module result only when its directed request and complete response pass the same decoder as the single-transaction importer. Reads addressed to different controllers may interleave.
 
+For the early-P2 TCM profile, a matching directed identification request and complete, ordered positive reply establish that the transmission controller answered. This importer preserves the original frame references. Its TCM result leaves the hardware number and fault count unknown. The request selector and reply address come from separate public observations. Compatibility with an individual car needs an actual reply. [Identification request reference](https://www.matthewsvolvosite.com/forums/viewtopic.php?start=710&t=85611) · [Early P2 reply identifier](https://github.com/Vaizer/DDFE/blob/4749c5f1223ff8d8a4848b41a409229b6c5c561f/DDFE_eng_commentary.ino#L95).
+
 | Transaction status | Meaning |
 | --- | --- |
 | `replied` | The recorded request and response passed the operation's decoder. The nested result contains the identity or DTCs. |

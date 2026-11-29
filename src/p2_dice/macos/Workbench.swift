@@ -279,7 +279,7 @@ struct Workbench: View {
             Button("Collect previous results") { store.run("parked-collect") }
           } message: {
             if store.supportsParkedBaseline {
-              Text("Park with the key at II and the engine off. Windows reads the central electronics ID and Volvo engine faults, then returns DiCE to the Mac to read emissions codes, readiness, available freeze-frame data and supported signals.")
+              Text("Park with the key at II and the engine off. Windows requests the supported Volvo controller identifications and engine faults, then returns DiCE to the Mac to read emissions codes, readiness, available freeze-frame data and supported signals.")
             } else {
               Text("Park the car, turn the key to II and leave the engine off. The prepared Windows DiCE reads the central electronics ID and Volvo engine fault codes.")
             }
