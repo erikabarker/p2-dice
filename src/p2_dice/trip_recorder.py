@@ -102,6 +102,9 @@ def record_trip(
                 if not selected:
                     return None
                 if any(frame[3] == 0x7F for frame in selected):
+                    if any(frame[3] != 0x7F for frame in selected):
+                        record["status"] = "conflicting_reply"
+                        raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
                     record["status"] = "negative_response"
                     return None
                 values: set[bytes] = set()
@@ -122,12 +125,17 @@ def record_trip(
                 return data
 
             supported: set[int] = set()
+            unknown_from: int | None = None
             details["stage"] = "support"
             for base in (0, 0x20, 0x40):
                 if base and base not in supported:
                     break
                 bitmap = query(base, 4)
                 if bitmap is None:
+                    if base:
+                        unknown_from = base + 1
+                        details["support_unknown_from"] = f"0x{unknown_from:02X}"
+                        break
                     raise ValueError(f"No supported-PID bitmap from selected ECU for {base:02X}")
                 supported.update(_pids(base, bitmap))
             row("support", {})
@@ -139,7 +147,11 @@ def record_trip(
                 values: dict[str, float] = {}
                 for pid, name, size, factor in _SIGNALS:
                     if pid not in supported:
-                        details[f"{pid:02X}"] = {"status": "unsupported"}
+                        details[f"{pid:02X}"] = {
+                            "status": "support_unknown"
+                            if unknown_from is not None and pid >= unknown_from
+                            else "unsupported"
+                        }
                         continue
                     data = query(pid, size)
                     if data is not None:

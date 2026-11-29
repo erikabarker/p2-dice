@@ -316,3 +316,72 @@ def test_support_bitmap_keeps_exact_four_byte_requirement(bitmap: str) -> None:
     assert json.loads(rows(output)[-1]["raw_json"])["00"]["status"] == "invalid_length"
     assert link.writes[-4:] == _RELEASE
     assert not link.steps
+
+
+@pytest.mark.parametrize("reply", [b"", response("7f 01 12"), response("41 20 ff ff ff ff", 0x13)])
+def test_optional_page_failure_keeps_confirmed_lower_page_signals(reply: bytes) -> None:
+    queries = [
+        ("01 00", response("41 00 00 18 00 01")),
+        ("01 20", reply),
+        ("01 0d", response("41 0d 00 00 00 00")),
+        ("01 0c", response("41 0c 00 00 00 00")),
+    ]
+    link = snapshot_script(queries)
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=1)
+    metadata, row = rows(output)
+    discovery = json.loads(metadata["raw_json"])
+    assert discovery["20"]["raw_frames"] or discovery["20"]["status"] == "no_reply"
+    assert discovery["support_unknown_from"] == "0x21"
+    assert row["status"] == "partial"
+    assert row["speed_kph"] == row["rpm"] == "0.0"
+    details = json.loads(row["raw_json"])
+    assert details["5E"]["status"] == "support_unknown"
+    assert details["10"]["status"] == details["04"]["status"] == "unsupported"
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+def test_silent_page40_leaves_fuel_unknown_without_requesting_it() -> None:
+    link = snapshot_script([*support()[:2], ("01 40", b""), *sample(fuel=False)])
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=1)
+    metadata, row = rows(output)
+    assert json.loads(metadata["raw_json"])["support_unknown_from"] == "0x41"
+    assert json.loads(row["raw_json"])["5E"]["status"] == "support_unknown"
+    assert row["fuel_rate_lph"] == ""
+    assert row["speed_kph"] == "100.0"
+    assert not link.steps
+
+
+@pytest.mark.parametrize(
+    ("reply", "status"),
+    [
+        (response("7f 01 78"), "response_pending"),
+        (response("41 20 00 00 00"), "invalid_length"),
+        (response("41 20 00 00 00 00") + response("41 20 00 00 00 01"), "conflicting_reply"),
+        (response("41 20 00 00 00 00") + response("7f 01 12"), "conflicting_reply"),
+    ],
+)
+def test_optional_page_pending_malformed_and_conflict_still_abort(
+    reply: bytes, status: str
+) -> None:
+    link = snapshot_script([support()[0], ("01 20", reply)])
+    output = io.StringIO()
+    with pytest.raises((ValueError, TimeoutError)):
+        record_trip(link, output, source=0x12, samples=1)
+    row = rows(output)[0]
+    assert row["status"] == "error"
+    assert json.loads(row["raw_json"])["20"]["status"] == status
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+def test_silent_base_page_still_aborts_before_sampling() -> None:
+    link = snapshot_script([("01 00", b"")])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="No supported-PID bitmap"):
+        record_trip(link, output, source=0x12, samples=1)
+    assert rows(output)[0]["status"] == "error"
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps

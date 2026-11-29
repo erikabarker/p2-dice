@@ -55,3 +55,10 @@ conditional data bytes. It does not establish this compatibility exception.
 The [PID units table](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979)
 supplies the scalar widths and scales. These are metric signals; fuel remains
 unavailable unless the selected responder supports and returns PID 5E.
+
+A silent or negative optional support page (20 or 40) does not discard confirmed
+earlier PIDs. The support row retains the failed query and first unknown PID;
+later sample rows mark deeper unverified signals `support_unknown` and never
+request them. A failed base page 00, pending response, malformed bitmap or
+conflicting replies still aborts. A missing optional page cannot establish that
+its deeper PIDs are unsupported.
