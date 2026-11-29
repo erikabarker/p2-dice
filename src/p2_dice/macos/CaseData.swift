@@ -121,6 +121,7 @@ final class CaseStore: ObservableObject {
   @Published var events: [String] = []
   @Published var busy = false
   @Published var agentReply = ""
+  @Published var replyContext = ""
   @Published var loadError: String?
   private func resourcePath(_ name: String) throws -> String {
     guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else {
@@ -146,7 +147,10 @@ final class CaseStore: ObservableObject {
       let settings = try resourcePath("case-path")
       busy = true
       events.append("Started · \(action)")
-      if question != nil { agentReply = "" }
+      if question != nil {
+        agentReply = ""
+        replyContext = ([action.capitalized] + extra).joined(separator: " · ")
+      }
       Task {
         do {
           let result = try await Task.detached {

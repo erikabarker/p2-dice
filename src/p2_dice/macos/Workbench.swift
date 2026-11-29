@@ -286,6 +286,7 @@ struct Workbench: View {
       Button("Send question") { store.run(provider, [selected], question: question) }
         .disabled(store.busy || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       if store.busy { ProgressView().controlSize(.small) }
+      if !store.agentReply.isEmpty { Text(store.replyContext).font(.caption.bold()) }
       ScrollView {
         Text(store.agentReply).textSelection(.enabled).frame(
           maxWidth: .infinity, alignment: .leading)
