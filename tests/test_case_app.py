@@ -1,5 +1,8 @@
 import json
 import os
+import plistlib
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,7 +10,7 @@ from test_cem import END, MIDDLE, REQUEST, START
 from test_console import embedded
 from test_d2_scan import ECM_REPLY, ECM_REQUEST
 
-from p2_dice.case_app import refresh
+from p2_dice.case_app import install, refresh
 
 
 def test_case_reopens_mixed_trace_once_and_keeps_failed_import_out(tmp_path: Path) -> None:
@@ -82,3 +85,22 @@ def test_replay_retains_import_order_after_reopening(tmp_path: Path) -> None:
         "d2-ffff.trace",
         "d2-aaaa.trace",
     ]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="builds a SwiftUI Mac app")
+def test_install_builds_a_signed_native_bundle_with_an_openable_case(tmp_path: Path) -> None:
+    settings = tmp_path / "case.json"
+    settings.write_text(json.dumps({"archive": "scans"}))
+    app = tmp_path / "XC70 Workbench.app"
+    install(settings, app)
+    contents = app / "Contents"
+    with (contents / "Info.plist").open("rb") as stream:
+        plist = plistlib.load(stream)
+    binary = contents / "MacOS" / plist["CFBundleExecutable"]
+    assert os.access(binary, os.X_OK)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)], check=True)
+    resources = contents / "Resources"
+    assert (resources / "xc70-plan.webp").is_file()
+    assert (resources / "case-path.txt").read_text() == str(settings.resolve())
+    assert (resources / "python-path.txt").read_text() == sys.executable
+    assert json.loads((tmp_path / "dashboard-data.json").read_text())["modules"]
