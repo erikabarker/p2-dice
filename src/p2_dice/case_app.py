@@ -20,7 +20,14 @@ from p2_dice.console import build_console
 from p2_dice.d2_trace import read_excerpt
 
 
-def refresh(settings: Path, action: str, trace: Path | None = None) -> tuple[Path, int]:
+def refresh(
+    settings: Path,
+    action: str,
+    trace: Path | None = None,
+    lamp: str | None = None,
+    condition: str | None = None,
+    warning: str | None = None,
+) -> tuple[Path, int]:
     case = json.loads(settings.read_text())
     base = settings.resolve().parent
     archive = base / case["archive"]
@@ -34,6 +41,20 @@ def refresh(settings: Path, action: str, trace: Path | None = None) -> tuple[Pat
             archive.glob("d2-*.trace"), key=lambda path: (path.stat().st_mtime_ns, path.name)
         )
         with tempfile.TemporaryDirectory(dir=archive) as scratch:
+            from p2_dice.lamp_history import (
+                apply_observations,
+                record_observation,
+                record_warning,
+                warning_history,
+            )
+            from p2_dice.lighting import lighting_catalog
+
+            lighting = lighting_catalog()
+            if action == "lamp":
+                record_observation(archive, lighting, lamp, condition)
+            if action == "lamp-warning":
+                record_warning(archive, warning)
+            apply_observations(archive, lighting)
             if action == "import":
                 from p2_dice.d2_scan import import_d2_scan
 
@@ -69,6 +90,8 @@ def refresh(settings: Path, action: str, trace: Path | None = None) -> tuple[Pat
                     fills=base / case["fills"] if case.get("fills") else None,
                     discovery=discoveries,
                     scans=scans,
+                    lighting=lighting,
+                    lamp_warnings=warning_history(archive),
                     native_snapshot=Path(staging) / "dashboard-data.json",
                 )
                 os.replace(page, output)
@@ -134,6 +157,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("settings", type=Path)
     actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("native-lamp-warning").add_argument("warning")
+    observer = actions.add_parser(
+        "native-lamp", help="Save a visual lamp check in the private case"
+    )
+    observer.add_argument("lamp")
+    observer.add_argument("condition", choices=("lit", "out", "intermittent"))
     actions.add_parser("native-refresh")
     actions.add_parser("native-discover")
     actions.add_parser("native-import").add_argument("trace", type=Path)
@@ -147,7 +176,14 @@ def main(argv: list[str] | None = None) -> int:
             install(args.settings, args.app)
             return 0
         action = args.action.removeprefix("native-")
-        output, status = refresh(args.settings, action, getattr(args, "trace", None))
+        output, status = refresh(
+            args.settings,
+            action,
+            getattr(args, "trace", None),
+            getattr(args, "lamp", None),
+            getattr(args, "condition", None),
+            getattr(args, "warning", None),
+        )
         if not args.action.startswith("native-"):
             subprocess.run(["/usr/bin/open", str(output)], check=True)
         if status:

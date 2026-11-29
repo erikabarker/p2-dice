@@ -104,3 +104,30 @@ def test_install_builds_a_signed_native_bundle_with_an_openable_case(tmp_path: P
     assert (resources / "case-path.txt").read_text() == str(settings.resolve())
     assert (resources / "python-path.txt").read_text() == sys.executable
     assert json.loads((tmp_path / "dashboard-data.json").read_text())["modules"]
+
+
+def test_visual_lamp_history_survives_reopen_without_attributing_a_cluster_warning(
+    tmp_path: Path,
+) -> None:
+    case = tmp_path / "case.json"
+    case.write_text(json.dumps({"archive": "scans"}))
+    page, _ = refresh(case, "refresh")
+    original = embedded(page)["lighting"]
+    first, second = original[0]["code"], original[1]["code"]
+    refresh(case, "lamp", lamp=first, condition="out")
+    refresh(case, "lamp", lamp=first, condition="lit")
+    refresh(case, "lamp-warning", warning="low-beam")
+    page, _ = refresh(case, "refresh")
+    model = embedded(page)
+    lamps = {row["code"]: row for row in model["lighting"]}
+    assert lamps[first]["status"] == "Seen lit"
+    assert [row.rsplit(" · ", 1)[1] for row in lamps[first]["evidence"]] == ["Seen lit", "Seen out"]
+    assert lamps[second]["status"] == "Unknown"
+    assert not lamps[second]["evidence"]
+    assert [row["category"] for row in model["lamp_warnings"]] == ["low-beam"]
+    with pytest.raises(ValueError, match="Choose a catalog lamp"):
+        refresh(case, "lamp", lamp="unknown-lamp", condition="out")
+    with pytest.raises(ValueError, match="Unrecognized dashboard warning"):
+        refresh(case, "lamp-warning", warning="unrecognized")
+    assert len(list((tmp_path / "scans").glob("lamp-*.json"))) == 2
+    assert len(list((tmp_path / "scans").glob("cluster-*.json"))) == 1

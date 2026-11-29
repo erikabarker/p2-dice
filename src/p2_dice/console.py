@@ -9,6 +9,8 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from p2_dice.lighting import Lamp
+
 
 def _load(path: Path) -> tuple[dict, str]:
     raw = path.read_bytes()
@@ -136,9 +138,12 @@ def build_console(
     discovery: Path | list[Path] | None = None,
     scans: list[Path] | None = None,
     native_snapshot: Path | None = None,
+    lighting: list[Lamp] | None = None,
+    lamp_warnings: list[dict] | None = None,
 ) -> None:
     from p2_dice.capabilities import controller_capabilities
     from p2_dice.fill_log import fill_intervals
+    from p2_dice.lighting import lighting_catalog
     from p2_dice.modules import MODULES
 
     index = None
@@ -196,6 +201,8 @@ def build_console(
                 if transaction["status"] == "replied" and isinstance(result, dict):
                     decoded.append(result)
     payload = {
+        "lamp_warnings": lamp_warnings or [],
+        "lighting": lighting_catalog() if lighting is None else lighting,
         "scan_batches": batches,
         "signal_names": SIGNALS,
         "discoveries": [
