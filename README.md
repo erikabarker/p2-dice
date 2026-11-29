@@ -114,3 +114,5 @@ error/interruption also leaves trip MPG null. Recorder rows group sequential PID
 readings at one elapsed timestamp, so integration approximates synchronized
 samples. Mixed source addresses, malformed measurements, non-increasing sample
 timestamps and logs with no usable speed interval fail.
+
+In the native workbench, open **Scan reports… → Import PDF…** to archive an original vendor printout. Reopen a dated report in the same panel. Identical PDFs share one copy.

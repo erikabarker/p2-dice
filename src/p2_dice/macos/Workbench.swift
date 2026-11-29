@@ -72,6 +72,7 @@ struct Workbench: View {
   @ViewState private var provider = "codex"
   @ViewState private var question = ""
   @ViewState private var agent = false
+  @ViewState private var reports = false
   @ViewState private var probe = false
   @ViewState private var sheet: SheetPage?
   @ViewState private var replay: [String] = []
@@ -246,6 +247,8 @@ struct Workbench: View {
       }.padding(.horizontal, 10).padding(.top, 6)
       HStack {
         Button("Refresh archive") { store.run("native-refresh") }
+        Button("Scan reports…") { reports = true }
+          .sheet(isPresented: $reports) { ScanReports(settings: { try store.resourcePath("case-path") }) }
         Button("Import trace…") {
           let picker = NSOpenPanel()
           picker.title = "Choose a trace recorded from this case vehicle"

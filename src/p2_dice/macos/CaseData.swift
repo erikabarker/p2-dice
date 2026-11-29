@@ -408,7 +408,7 @@ final class CaseStore: ObservableObject {
     tripInput = nil
   }
 
-  private func resourcePath(_ name: String) throws -> String {
+  func resourcePath(_ name: String) throws -> String {
     guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else {
       throw CocoaError(
         .fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Missing \(name).txt"])
