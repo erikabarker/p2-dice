@@ -131,6 +131,8 @@ def index_pages(pages: list[list[Label]]) -> dict:
                             "",
                             description,
                         )
+                    if not re.search(r"[A-Za-z]", description):
+                        continue
                     descriptions[designation][description].add(page)
                     references[designation].add(page)
                 continue

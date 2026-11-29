@@ -72,3 +72,11 @@ def test_tables_and_joined_drawing_labels_preserve_real_identifiers() -> None:
     assert rows["9/30"]["description"] == "Example heater"
     assert rows["6/25"]["description"] == "Example motor"
     assert rows["2/31"]["description"] == "15-feed example"
+
+
+def test_fuse_amperage_is_a_reference_without_a_factory_name() -> None:
+    pages: list[list[Label]] = [[] for _ in range(16)]
+    pages[15] = [Label(2, 815, "Fuses", True), Label(4, 550, "2/61 60", True)]
+    (component,) = index_pages(pages)["components"]
+    assert component["pages"] == [16]
+    assert component["descriptions"] == []
