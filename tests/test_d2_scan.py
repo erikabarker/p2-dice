@@ -139,14 +139,27 @@ def test_terminal_response_retires_request_even_if_payload_is_rejected(
     assert [item["status"] for item in items] == ["invalid_reply", retry]
 
 
+@pytest.mark.parametrize(
+    ("other", "query", "negative", "late"),
+    [
+        (
+            REQUEST.replace("b9 f0", "b9 f1"),
+            REQUEST,
+            START.replace("8f 50 f9 f0 00", "cc 50 7f b9 22"),
+            (START, MIDDLE, END),
+        ),
+        (
+            ECM_REQUEST.replace("ae 11", "ae 12"),
+            ECM_REQUEST,
+            ECM_REPLY.replace("ee 11 12", "7f ae 22"),
+            (ECM_REPLY,),
+        ),
+    ],
+)
 def test_selectorless_negative_cannot_retire_overlapping_same_service_request(
-    tmp_path: Path,
+    tmp_path: Path, other: str, query: str, negative: str, late: tuple[str, ...]
 ) -> None:
-    other_selector = REQUEST.replace("b9 f0", "b9 f1")
-    negative = START.replace("8f 50 f9 f0 00", "cc 50 7f b9 22")
-    items = scan(tmp_path, other_selector, REQUEST, negative, REQUEST, START, MIDDLE, END)[
-        "transactions"
-    ]
+    items = scan(tmp_path, other, query, negative, query, *late)["transactions"]
     assert [item["status"] for item in items] == ["unsupported", "ambiguous", "ambiguous"]
     assert all("result" not in item for item in items)
 
