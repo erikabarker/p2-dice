@@ -4,6 +4,9 @@ private typealias SensorSheetState<Value> = SwiftUI.State<Value>
 
 struct SensorView: View {
   @ObservedObject var store: CaseStore
+  var tracedParts: Set<String> = []
+  var openCircuit: ((String) -> Void)?
+  private static let circuitsByPID = ["10": "7/17", "49": "7/51", "4A": "7/51", "11": "6/120", "4C": "6/120"]
   @AppStorage("TripMetricUnits") private var metric = false
   @SensorSheetState private var componentTest = false
 
@@ -46,6 +49,11 @@ struct SensorView: View {
                   if let value = reading.value {
                     Text(display(value, unit: reading.unit))
                       .font(.system(.body, design: .monospaced)).monospacedDigit()
+                  }
+                  if let part = Self.circuitsByPID[reading.pid], tracedParts.contains(part), let openCircuit {
+                    Button("Circuit " + part, systemImage: "point.3.connected.trianglepath.dotted") {
+                      openCircuit(part)
+                    }.buttonStyle(.link)
                   }
                 } label: {
                   Text(reading.label)

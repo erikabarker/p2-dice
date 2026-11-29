@@ -193,7 +193,13 @@ struct Workbench: View {
             }
             LampList(rows: lamps, selected: activeLamp?.code, filter: $lampFilter) { lampCode = $0 }
           } else if mode == "Sensors" {
-            SensorView(store: store)
+            SensorView(store: store, tracedParts: Set(circuits.keys)) { part in
+              partFilter = ""
+              componentSystem = ""
+              tracedOnly = false
+              partID = part
+              mode = "Components"
+            }
           } else if mode == "Trips" {
             TripView(store: store)
           } else {
