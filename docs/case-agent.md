@@ -1,0 +1,46 @@
+# One submitted question through a subscription client
+
+The native panel invokes this command once after the operator submits a question:
+
+```sh
+printf '%s' 'What does this saved fault history establish?' | uv run --locked python -m p2_dice.case_agent /absolute/private/workbench-case.json codex overview
+```
+
+Arguments are case settings, `codex` or `claude`, and a documented module code or
+`overview`. Question text comes from stdin (maximum 4096 characters); answer text
+goes to stdout. Sanitized errors go to stderr, with exit 2; interruption exits 130.
+There is no background agent, automatic send/retry, login flow or direct model API.
+Tests use local dummy executables and never send a question to either service.
+
+The bridge reads only the adjacent `dashboard-data.json` canonical cache. Reopen
+the local case first to refresh it. It sends selected public module facts and
+compact aggregates. ECM/overview context includes up to three saved snapshots,
+allowlisted P-codes, MIL and readiness in order. Responder labels are anonymous
+and stable within that context; they do not identify ECM or TCM. Trips retain
+missing MPG and gaps. Other modules receive only their reference and matching
+imported-read count. Case names, paths, VIN, raw packets, serial/part numbers,
+filenames and arbitrary cached strings are excluded. Questions are intentional
+user text; obvious VIN/path/email/key/packet patterns are rejected. There is no
+personal-name classifier. The panel should disclose the outgoing question and
+compact case context before submission.
+
+[Codex configuration](https://developers.openai.com/codex/config-reference/) supports
+ChatGPT-only login, read-only sandboxing and disabled execution/integrations. The
+bridge ignores user/project instructions, tools/MCP/apps/plugins, hooks and memory
+for that invocation, uses an empty temporary directory and ephemeral history,
+and verifies `codex login status` says ChatGPT, not API-key auth. The CLI does not
+expose the exact plan or remaining allowance there.
+
+[Claude CLI flags](https://code.claude.com/docs/en/cli-reference) provide safe mode,
+restricted configuration, empty built-in tools, denied MCP tools and no saved
+session. `--bare` is not used because it selects API-key/helper authentication.
+The bridge requires first-party claude.ai auth, a reported subscription plan and
+no API-key source. Unknown, unsigned-in, API-key and third-party auth are refused.
+Current allowance, overage policy and answer availability remain account matters.
+
+API/provider credentials and endpoint overrides are not forwarded. The CLI keeps
+its own native auth storage; credential files are never copied. A pre-existing
+Claude native OAuth environment is forwarded only to Claude. Finder fallback
+paths include executable Homebrew locations and `~/.local/bin/claude`; shell
+functions and aliases are never executed. Installed CLI flags must be supported;
+unsupported configurations fail without silently changing route or auth method.
