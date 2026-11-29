@@ -53,7 +53,9 @@ def test_connection_session_archives_a_realistic_read_and_failed_retry(
 def test_partial_freeze_query_identifies_the_missing_respondent(tmp_path: Path) -> None:
     path = tmp_path / "parked.json"
     row = {"source_address": "0x12", "status": "replied", "dtcs": []}
-    report = {key: {"status": "replied", "responses": [row]} for key in ("stored", "pending")}
+    report: dict[str, object] = {
+        key: {"status": "replied", "responses": [row]} for key in ("stored", "pending")
+    }
     report.update(
         time="2026-01-01T12:00:00Z",
         status="partial",
