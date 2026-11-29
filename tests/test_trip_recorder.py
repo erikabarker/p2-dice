@@ -185,7 +185,7 @@ def test_absent_interface_leaves_no_empty_output(
 def test_unresolved_pending_stops_before_any_further_vehicle_request() -> None:
     link = snapshot_script([*support(), ("01 0d", response("7f 01 78"))])
     output = io.StringIO()
-    with pytest.raises(TimeoutError, match="selected ECU response remains pending"):
+    with pytest.raises(TimeoutError, match="ECU response remains pending"):
         record_trip(link, output, source=0x12, samples=2)
     row = rows(output)[-1]
     assert row["status"] == "error"
@@ -383,5 +383,20 @@ def test_silent_base_page_still_aborts_before_sampling() -> None:
     with pytest.raises(ValueError, match="No supported-PID bitmap"):
         record_trip(link, output, source=0x12, samples=1)
     assert rows(output)[0]["status"] == "error"
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
+
+
+@pytest.mark.parametrize("selected_reply", [b"", response("7f 01 12")])
+def test_optional_page_does_not_continue_while_another_responder_is_pending(
+    selected_reply: bytes,
+) -> None:
+    pending = response("7f 01 78", 0x13)
+    link = snapshot_script([support()[0], ("01 20", pending + selected_reply)])
+    output = io.StringIO()
+    with pytest.raises(TimeoutError, match="ECU response remains pending"):
+        record_trip(link, output, source=0x12, samples=1)
+    detail = json.loads(rows(output)[0]["raw_json"])["20"]
+    assert detail["status"] == "response_pending"
     assert link.writes[-4:] == _RELEASE
     assert not link.steps

@@ -96,9 +96,9 @@ def record_trip(
                     for frame in frames
                     if frame[2] == source and not (frame[3] == 0x7F and frame[5] == 0x78)
                 ]
-                if source in pending:
+                if pending and (source in pending or pid in (0x20, 0x40)):
                     record["status"] = "response_pending"
-                    raise TimeoutError(f"PID {pid:02X}: selected ECU response remains pending")
+                    raise TimeoutError(f"PID {pid:02X}: ECU response remains pending")
                 if not selected:
                     return None
                 if any(frame[3] == 0x7F for frame in selected):
