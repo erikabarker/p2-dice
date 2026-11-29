@@ -34,6 +34,22 @@ The vehicle illustration was generated for this project. The pin locations use t
 
 The North American [2004 XC70 owner’s manual](https://manuals.plus/m/8a580807e8463c0bbbc247debd9d31bb5bb44d26c3d461df0335e4e44ea38142.pdf) specifies the lamp technology, power and sockets. The engine filter listings cross-reference Volvo 9454647. Inspect the fitted airbox or lamp, particularly on cars with optional equipment or past modifications. [MANN filter listing](https://www.fcpeuro.com/products/volvo-air-filter-v70-s80-s60-xc70) · [MAHLE filter listing](https://store.voluparts.com/01-07-volvo-xc70-air-filter-oem/)
 
+## Where to find a whole-car readout
+
+**Vehicle plan → Scan results** shows named replies from imported Volvo D2
+traces. This version decodes central electronics (CEM) identification and
+the supported petrol engine controller (ECM) trouble-code reply. A missing
+reply leaves that module's installation and fault status unresolved.
+
+For broader coverage with this DiCE, the free personal VDASH tier includes
+basic diagnostics in Windows and requires internet access. For a parked scan,
+let VDASH own the adapter and save the service-session printout as a PDF.
+**Scan reports… → Import PDF…** keeps an original you can reopen in the Mac
+app. A PDF stays a vendor report. Its contents do not populate the D2 map.
+Individual-module coverage depends on what the scan actually returns.
+[VDASH diagnostic coverage](https://d5t5.com/wiki/vdash/article-vdash-volvo-diagnostic)
+and [subscription tiers](https://d5t5.com/article/subscription-types-prices).
+
 ## Start with a symptom
 
 Use **Add symptom** in Activity to save what happened before choosing a cause. In Components, ordinary search terms and factory drawing titles narrow the reference list. A search hit identifies a candidate to examine. For an indexed designation, record a measurement, test, repair or part number when there is evidence for that component. Each entry stays in the private case. A component's documented inputs, physical proximity on a drawing and supported Mac read operations are displayed separately.
