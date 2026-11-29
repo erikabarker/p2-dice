@@ -33,12 +33,33 @@ COLUMNS: tuple[str, ...] = (
     "raw_json",
 )
 _SIGNALS = (
-    (0x0D, "speed_kph", 1, 1.0),
-    (0x5E, "fuel_rate_lph", 2, 0.05),
-    (0x10, "maf_gps", 2, 0.01),
-    (0x0C, "rpm", 2, 0.25),
-    (0x04, "load_pct", 1, 100 / 255),
+    (0x0D, "speed_kph", 1, 1.0, 0),
+    (0x5E, "fuel_rate_lph", 2, 0.05, 0),
+    (0x10, "maf_gps", 2, 0.01, 0),
+    (0x0C, "rpm", 2, 0.25, 0),
+    (0x04, "load_pct", 1, 100 / 255, 0),
 )
+_FUEL_SIGNALS = (
+    (0x03, "fuel_system_1", 2, 1.0, 0),
+    (0x05, "coolant_c", 1, 1.0, -40),
+    (0x06, "short_trim_b1_pct", 1, 100 / 128, -100),
+    (0x07, "long_trim_b1_pct", 1, 100 / 128, -100),
+)
+FUEL_FIELDS = (
+    "fuel_system_1",
+    "fuel_system_2",
+    "coolant_c",
+    "short_trim_b1_pct",
+    "long_trim_b1_pct",
+)
+_FUEL_STATES = {
+    0: "Not reported",
+    1: "Open loop · warming up",
+    2: "Closed loop · oxygen sensor feedback",
+    4: "Open loop · load or deceleration",
+    8: "Open loop · system fault",
+    16: "Closed loop · feedback fault",
+}
 
 
 def record_trip(
@@ -48,6 +69,7 @@ def record_trip(
     source: int,
     samples: int = 60,
     interval: float = 1.0,
+    fuel_diagnostics: bool = False,
     stop: Callable[[], bool] | None = None,
     on_row: Callable[[dict[str, str | float]], None] | None = None,
 ) -> None:
@@ -55,13 +77,15 @@ def record_trip(
         raise ValueError("source must be an ECU byte address other than tester 0xF1")
     if not 1 <= samples <= 10000 or not math.isfinite(interval) or not 1 <= interval <= 4:
         raise ValueError("samples must be 1..10000 and interval 1..4 seconds")
-    writer = csv.DictWriter(output, fieldnames=COLUMNS)
+    signals = _FUEL_SIGNALS if fuel_diagnostics else _SIGNALS
+    columns = (*COLUMNS[:3], *FUEL_FIELDS, *COLUMNS[-2:]) if fuel_diagnostics else COLUMNS
+    writer = csv.DictWriter(output, fieldnames=columns)
     writer.writeheader()
     output.flush()
     started = monotonic()
     details: dict[str, object] = {}
 
-    def row(status: str, values: dict[str, float]) -> None:
+    def row(status: str, values: dict[str, float | str]) -> None:
         entry: dict[str, str | float] = {
             "timestamp_utc": datetime.now(UTC).isoformat(),
             "elapsed_s": monotonic() - started,
@@ -127,7 +151,7 @@ def record_trip(
             supported: set[int] = set()
             unknown_from: int | None = None
             details["stage"] = "support"
-            for base in (0, 0x20, 0x40):
+            for base in (0,) if fuel_diagnostics else (0, 0x20, 0x40):
                 if base and base not in supported:
                     break
                 bitmap = query(base, 4)
@@ -139,13 +163,15 @@ def record_trip(
                     raise ValueError(f"No supported-PID bitmap from selected ECU for {base:02X}")
                 supported.update(_pids(base, bitmap))
             row("support", {})
+            if fuel_diagnostics and not any(pid in supported for pid, *_ in signals):
+                raise ValueError("Selected ECU advertises none of the four fuel diagnostic PIDs")
             for index in range(samples):
                 if stop is not None and stop():
                     break
                 sample_started = monotonic()
                 details = {"stage": "sample"}
-                values: dict[str, float] = {}
-                for pid, name, size, factor in _SIGNALS:
+                values: dict[str, float | str] = {}
+                for pid, name, size, factor, offset in signals:
                     if pid not in supported:
                         details[f"{pid:02X}"] = {
                             "status": "support_unknown"
@@ -154,9 +180,17 @@ def record_trip(
                         }
                         continue
                     data = query(pid, size)
-                    if data is not None:
-                        values[name] = int.from_bytes(data, "big") * factor
-                row("ok" if {"speed_kph", "fuel_rate_lph"} <= values.keys() else "partial", values)
+                    if data is None:
+                        continue
+                    if pid == 0x03:
+                        for field, state in zip(
+                            ("fuel_system_1", "fuel_system_2"), data, strict=True
+                        ):
+                            values[field] = _FUEL_STATES.get(state, f"Unrecognized (0x{state:02X})")
+                    else:
+                        values[name] = int.from_bytes(data, "big") * factor + offset
+                required = FUEL_FIELDS if fuel_diagnostics else ("speed_kph", "fuel_rate_lph")
+                row("ok" if all(key in values for key in required) else "partial", values)
                 if stop is not None and stop():
                     break
                 if index + 1 < samples:
@@ -180,6 +214,11 @@ def main(argv: list[str] | None = None) -> int:
         help="selected ECU address, e.g. 0x12",
     )
     parser.add_argument("--samples", type=int, default=60)
+    parser.add_argument(
+        "--fuel-diagnostics",
+        action="store_true",
+        help="record fuel-system status, coolant and bank 1 trims",
+    )
     parser.add_argument(
         "--interval", type=float, default=1.0, help="minimum polling-cycle interval in seconds"
     )
@@ -205,7 +244,12 @@ def main(argv: list[str] | None = None) -> int:
             ) as output,
         ):
             record_trip(
-                link, output, source=args.source, samples=args.samples, interval=args.interval
+                link,
+                output,
+                source=args.source,
+                samples=args.samples,
+                interval=args.interval,
+                fuel_diagnostics=args.fuel_diagnostics,
             )
     except KeyboardInterrupt:
         print("Trip recording interrupted; existing rows retained.", file=sys.stderr)

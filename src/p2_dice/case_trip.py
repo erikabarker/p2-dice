@@ -12,7 +12,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import TextIO
 
-from p2_dice.trip_recorder import record_trip
+from p2_dice.trip_recorder import FUEL_FIELDS, record_trip
 
 _SIGNALS = ("speed_kph", "fuel_rate_lph", "maf_gps", "rpm", "load_pct")
 
@@ -24,17 +24,25 @@ def _stop_on_input(stream: TextIO, stop: Event) -> None:
     stop.set()
 
 
-def record_case(settings: Path, source: int, stop: Event, stream: TextIO) -> int:
+def record_case(
+    settings: Path, source: int, stop: Event, stream: TextIO, *, fuel_diagnostics: bool = False
+) -> int:
     started = monotonic()
     terminal = False
 
     def emit(row: dict[str, str | float]) -> None:
         nonlocal terminal
-        event = {
+        event: dict[str, object] = {
             key: row[key]
-            for key in ("status", "timestamp_utc", "elapsed_s", *_SIGNALS)
+            for key in ("status", "timestamp_utc", "elapsed_s", *_SIGNALS, *FUEL_FIELDS)
             if key in row
         }
+        if fuel_diagnostics and row["status"] == "partial":
+            event["signal_status"] = {
+                key: value["status"]
+                for key, value in json.loads(str(row["raw_json"])).items()
+                if isinstance(value, dict)
+            }
         terminal = row["status"] in {"error", "interrupted"}
         if terminal:
             event["message"] = str(
@@ -77,12 +85,24 @@ def record_case(settings: Path, source: int, stop: Event, stream: TextIO) -> int
 
             with trip_link() as link:
                 stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+                directory = archive
+                prefix = "trip"
+                if fuel_diagnostics:
+                    directory = archive / "fuel-diagnostics"
+                    directory.mkdir(exist_ok=True, mode=0o700)
+                    prefix = "fuel"
                 descriptor, active = tempfile.mkstemp(
-                    prefix=f"trip-{stamp}-", suffix=".csv.partial", dir=archive
+                    prefix=f"{prefix}-{stamp}-", suffix=".csv.partial", dir=directory
                 )
                 with os.fdopen(descriptor, "w", newline="", encoding="utf-8") as output:
                     record_trip(
-                        link, output, source=source, samples=10000, stop=stop.is_set, on_row=emit
+                        link,
+                        output,
+                        source=source,
+                        samples=10000,
+                        stop=stop.is_set,
+                        on_row=emit,
+                        fuel_diagnostics=fuel_diagnostics,
                     )
             Path(active).rename(Path(active).with_suffix(""))
     except KeyboardInterrupt:
@@ -97,6 +117,7 @@ def record_case(settings: Path, source: int, stop: Event, stream: TextIO) -> int
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("settings", type=Path)
+    parser.add_argument("--fuel-diagnostics", action="store_true")
     parser.add_argument(
         "--source",
         required=True,
@@ -108,7 +129,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--source must be an observed ECU byte address other than tester 0xF1")
     stop = Event()
     Thread(target=_stop_on_input, args=(sys.stdin, stop), daemon=True).start()
-    return record_case(args.settings, args.source, stop, sys.stdout)
+    return record_case(
+        args.settings, args.source, stop, sys.stdout, fuel_diagnostics=args.fuel_diagnostics
+    )
 
 
 if __name__ == "__main__":
