@@ -20,7 +20,8 @@ def test_refresh_retains_prior_offer_when_a_retailer_is_unavailable(
     )
     updated = prices.case_prices(archive, tmp_path, "engine-air")
     result = next(p for p in updated if p["code"] == "engine-air")["offers"]
-    assert result[0]["usd"] == 17.25 and result[0]["checked"] != old[0]["checked"]
+    assert result[0]["usd"] == 17.25
+    assert result[0]["checked"] != old[0]["checked"]
     assert result[1] == old[1]
     assert updated == prices.case_prices(archive, tmp_path, None)
 
