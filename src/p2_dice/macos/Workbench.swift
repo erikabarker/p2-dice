@@ -69,6 +69,12 @@ struct Workbench: View {
   @ViewState private var playback: Task<Void, Never>?
   @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
+  private var viewPicker: some View {
+    Picker("View", selection: $mode) {
+      ForEach(["Vehicle plan", "Catalog", "Trips", "Lighting", "Components", "Parts"], id: \.self) { Text($0) }
+    }.labelsHidden()
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 12) {
@@ -78,14 +84,10 @@ struct Workbench: View {
           Text("2004  /  Electrical workbench").font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
-        Picker("View", selection: $mode) {
-          Text("Vehicle plan").tag("Vehicle plan")
-          Text("Catalog").tag("Catalog")
-          Text("Trips").tag("Trips")
-          Text("Lighting").tag("Lighting")
-          Text("Components").tag("Components")
-          Text("Parts").tag("Parts")
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 440)
+        ViewThatFits(in: .horizontal) {
+          viewPicker.pickerStyle(.segmented).fixedSize()
+          viewPicker.pickerStyle(.menu).fixedSize()
+        }
         Button {
           agent = true
         } label: {
