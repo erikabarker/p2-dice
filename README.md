@@ -87,3 +87,24 @@ physical page map. The index identifies schematic, location and reference pages
 and retains alternative descriptions with their source pages. The manual covers
 several models and equipment packages. A component entry does not establish
 installation on a particular vehicle.
+
+### Offline trip efficiency
+
+Run `uv run p2-dice trip-efficiency trip.csv` with a UTF-8 CSV containing
+`elapsed_s,speed_kph,fuel_rate_lph` (extra columns are allowed). Supply
+numeric elapsed seconds, vehicle speed in km/h and actual fuel rate in
+liters/hour. A logger must supply all three. Estimated fuel flow, throttle,
+engine load and instantaneous MPG are unsuitable substitutes.
+
+The command integrates linearly between consecutive samples and reports distance
+in km, fuel in liters for covered intervals, plus US MPG for a complete recording. Fuel burned
+while stationary counts toward combined MPG. Idle time and idle fuel include
+intervals with zero speed at both ends. Zero total fuel yields null MPG.
+Intervals over five seconds are omitted from all totals and reported as gaps
+with skipped seconds. Set `--max-gap-s` to match the logger cadence. Missing speed at either end excludes the interval. Missing direct fuel rate preserves
+distance and leaves trip MPG null. Fuel liters cover only intervals with both speed
+and fuel endpoints; `fuel_covered_s` gives their duration. Any gap or terminal
+error/interruption also leaves trip MPG null. Recorder rows group sequential PID
+readings at one elapsed timestamp, so integration approximates synchronized
+samples. Mixed source addresses, malformed measurements, non-increasing sample
+timestamps and logs with no usable speed interval fail.

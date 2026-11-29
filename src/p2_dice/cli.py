@@ -1,4 +1,5 @@
 import argparse
+import csv
 import hashlib
 import json
 import sys
@@ -152,6 +153,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "import-engine-capture", help="decode DTCs from a saved Windows engine-reader log"
     )
     capture.add_argument("path", type=Path)
+    trip = commands.add_parser(
+        "trip-efficiency", help="integrate measured speed and fuel rate from CSV"
+    )
+    trip.add_argument("path", type=Path)
+    trip.add_argument(
+        "--max-gap-s", type=float, default=5, help="exclude longer intervals (default 5 s)"
+    )
     dashboard = commands.add_parser("module-console", help="build an offline electrical workbench")
     dashboard.add_argument("output", type=Path, help="new local HTML file")
     dashboard.add_argument("--snapshot", type=Path, action="append", default=[])
@@ -169,6 +177,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     args = parser.parse_args(argv)
 
+    if args.command == "trip-efficiency":
+        from p2_dice.trip import trip_efficiency
+
+        try:
+            print(json.dumps(trip_efficiency(args.path, args.max_gap_s), indent=2))
+        except (OSError, ValueError, csv.Error) as error:
+            print(f"trip-efficiency: {error}", file=sys.stderr)
+            return 2
+        return 0
     if args.command == "import-engine-capture":
         return import_engine_capture(args.path)
     if args.command in ("module-console", "import-cem-identification", "import-ecm-dtcs"):
