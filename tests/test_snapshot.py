@@ -162,3 +162,29 @@ def test_unresolved_response_pending_preserves_received_frames_and_stops() -> No
     assert result["stored"]["status"] == "response_pending"
     assert result["pending"]["status"] == "not_requested"
     assert not link.steps
+
+
+def test_protocol_close_failure_preserves_collected_data_and_original_error() -> None:
+    for pending in (False, True):
+        stored = response("43 01 23 00 00 00 00")
+        cases = [
+            ("03", stored),
+            ("07", response("7f 07 78") if pending else response("47 00 00 00 00 00 00")),
+        ]
+        if not pending:
+            cases += [
+                ("01 01", response("41 01 81 00 00 00")),
+                ("02 00 00", response("42 00 00 00 00 00 00")),
+            ]
+        link = snapshot_script(cases)
+        close, _ = link.steps.pop()
+        link.steps.append((close, packet(bytes((0x51, 3)))))
+        result = json.loads(json.dumps(read_snapshot(link)))
+        assert result["status"] == "partial"
+        assert result["stored"]["responses"][0]["dtcs"] == ["P0123"]
+        assert "0x51 returned status 0x03" in result["cleanup_error"]
+        if pending:
+            assert "No final response" in result["error"]
+        else:
+            assert result["error"] == result["cleanup_error"]
+        assert not link.steps

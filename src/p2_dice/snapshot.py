@@ -1,5 +1,7 @@
 """Generic ISO 9141-2 emissions snapshot, including mandated freeze frame zero."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from time import monotonic
 
 from p2_dice.engine import _BulkLink, _engine_session, _ReadTimeout, _Session
@@ -132,6 +134,20 @@ def _pids(base: int, bitmap: bytes) -> list[int]:
     return [base + i for i in range(1, 33) if base + i < 255 and bits & (1 << (32 - i))]
 
 
+@contextmanager
+def _snapshot_session(link: _BulkLink, report: dict[str, object]) -> Iterator[tuple[_Session, int]]:
+    collected = False
+    try:
+        with _engine_session(link) as channel:
+            yield channel
+            collected = True
+    except OSError as error:
+        if not collected:
+            raise
+        report.update(status="partial", cleanup_error=str(error))
+        report.setdefault("error", str(error))
+
+
 def read_snapshot(link: _BulkLink) -> dict[str, object]:
     """Collect observed OBD replies to each read, preserving ECU addresses and raw frames."""
     freeze: dict[str, object] = {}
@@ -141,7 +157,7 @@ def read_snapshot(link: _BulkLink) -> dict[str, object]:
     }
     for name in ("stored", "pending", "readiness"):
         report[name] = {"status": "not_requested", "responses": []}
-    with _engine_session(link) as (session, channel):
+    with _snapshot_session(link, report) as (session, channel):
         deadline = monotonic() + 60
         tag = 0
 
