@@ -426,13 +426,28 @@ final class CaseStore: ObservableObject {
     } catch { loadError = error.localizedDescription }
   }
 
+  var parkedBridge: URL? {
+    Bundle.main.url(forResource: "parked_bridge", withExtension: "py", subdirectory: "parked-bridge")
+  }
+
+  private struct BridgeOutcome: Decodable { let status, summary: String }
+
   func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
     guard !busy else { return }
     do {
       let python = try resourcePath("python-path")
       let settings = try resourcePath("case-path")
+      let arguments: [String]
+      let controllerRead = action == "parked-controller-read"
+      let label = controllerRead ? "CEM ID & ECM faults" : action
+      if controllerRead {
+        guard let parkedBridge else { throw CocoaError(.fileNoSuchFile) }
+        arguments = ["-B", "-E", "-s", parkedBridge.path, settings, "--parked-engine-off"]
+      } else {
+        arguments = ["-m", question == nil ? "p2_dice.case_app" : "p2_dice.case_agent", settings, action] + extra
+      }
       busy = true
-      events.append("Started · \(action)")
+      events.append("Started · \(label)")
       if question != nil {
         agentReply = ""
         replyContext = ([action.capitalized] + extra).joined(separator: " · ")
@@ -444,9 +459,7 @@ final class CaseStore: ObservableObject {
             let pipe = Pipe()
             let input = Pipe()
             process.executableURL = URL(fileURLWithPath: python)
-            process.arguments =
-              ["-m", question == nil ? "p2_dice.case_app" : "p2_dice.case_agent", settings, action]
-              + extra
+            process.arguments = arguments
             process.standardOutput = pipe
             process.standardError = pipe
             process.standardInput = input
@@ -467,8 +480,12 @@ final class CaseStore: ObservableObject {
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
           if question != nil { agentReply = result.1 }
-          events.append(
-            "\(status) · \(action)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
+          if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+            events.append("\(label) · \(report.status)\n\(report.summary)")
+          } else {
+            events.append(
+              "\(status) · \(label)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
+          }
           if question == nil { reload() }
         } catch {
           if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }

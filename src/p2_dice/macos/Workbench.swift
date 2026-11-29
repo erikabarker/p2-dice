@@ -77,6 +77,7 @@ struct Workbench: View {
   @ViewState private var reports = false
   @ViewState private var repairs = false
   @ViewState private var probe = false
+  @ViewState private var controllerRead = false
   @ViewState private var sheet: SheetPage?
   @ViewState private var replay: [String] = []
   @ViewState private var logFilter = ""
@@ -268,6 +269,15 @@ struct Workbench: View {
         }
         Spacer()
         if store.busy { ProgressView().controlSize(.small) }
+        if store.parkedBridge != nil {
+          Button("Read CEM ID & ECM faults…") { controllerRead = true }
+            .alert("Read CEM identity and engine faults?", isPresented: $controllerRead) {
+              Button("Cancel", role: .cancel) {}
+              Button("Read once") { store.run("parked-controller-read") }
+            } message: {
+              Text("Park the car, turn the key to II and leave the engine off. The prepared Windows DiCE reads the central electronics ID and Volvo engine fault codes.")
+            }
+        }
         Button("Parked signal check…") { probe = true }
       }.disabled(store.busy).padding(10)
     }

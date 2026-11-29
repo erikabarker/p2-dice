@@ -117,6 +117,7 @@ def test_install_builds_a_signed_native_bundle_with_an_openable_case(tmp_path: P
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)], check=True)
     resources = contents / "Resources"
     assert (resources / "xc70-plan.webp").is_file()
+    assert not (resources / "parked-bridge").exists()
     assert (resources / "case-path.txt").read_text() == str(settings.resolve())
     assert (resources / "python-path.txt").read_text() == sys.executable
     assert json.loads((tmp_path / "dashboard-data.json").read_text())["modules"]

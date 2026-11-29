@@ -142,7 +142,7 @@ def refresh(
     return output, result
 
 
-def install(settings: Path, app: Path) -> None:
+def install(settings: Path, app: Path, parked_bridge: Path | None = None) -> None:
     if app.exists() or app.suffix != ".app":
         raise ValueError("Choose a new .app destination")
 
@@ -156,6 +156,20 @@ def install(settings: Path, app: Path) -> None:
         resources = contents / "Resources"
         binary.parent.mkdir(parents=True)
         resources.mkdir()
+        if parked_bridge is not None:
+            target_dir = resources / "parked-bridge"
+            target_dir.mkdir()
+            for name in ("parked_bridge.py", "import_parked_read.py"):
+                source = parked_bridge / name
+                if (
+                    source.is_symlink()
+                    or not source.is_file()
+                    or source.stat().st_uid != os.getuid()
+                ):
+                    raise ValueError(
+                        f"Select your installed parked bridge directory, missing owned file {name}"
+                    )
+                shutil.copyfile(source, target_dir / name)
         swift = sorted(
             str(f) for f in package.joinpath("macos").iterdir() if f.name.endswith(".swift")
         )
@@ -218,11 +232,13 @@ def main(argv: list[str] | None = None) -> int:
     actions.add_parser("open")
     actions.add_parser("discover")
     actions.add_parser("import").add_argument("trace", type=Path)
-    actions.add_parser("install").add_argument("app", type=Path)
+    installer = actions.add_parser("install")
+    installer.add_argument("app", type=Path)
+    installer.add_argument("--parked-bridge", type=Path, metavar="DIRECTORY")
     args = parser.parse_args(argv)
     try:
         if args.action == "install":
-            install(args.settings, args.app)
+            install(args.settings, args.app, args.parked_bridge)
             return 0
         action = args.action.removeprefix("native-")
         output, status = refresh(
