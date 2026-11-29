@@ -171,6 +171,8 @@ def test_only_one_explicit_question_uses_native_client_without_key_fallback(
         assert "--strict-mcp-config" in argv
         assert "--bare" not in argv
         assert "--no-session-persistence" in argv
+        if "USER" in os.environ:
+            assert "USER" in question["env_keys"]
 
 
 @pytest.mark.parametrize(
@@ -253,3 +255,100 @@ def test_matching_import_count_includes_older_selected_module(
     data["captures"] = [{"module": "CEM"}, *[{"module": "ECM"} for _ in range(16)]]
     cache.write_text(json.dumps(data))
     assert build_context(case, module)["matching_imported_reads"] == count
+
+
+def test_component_uses_indexed_designation_public_terms_and_private_count_only(case: Path) -> None:
+    from p2_dice.wiring import DIGEST
+
+    cache = case.parent / "dashboard-data.json"
+    data = json.loads(cache.read_text())
+    data["wiring"] = {
+        "source": {"sha256": DIGEST, "local_url": "PRIVATE_CANARY"},
+        "components": [
+            {
+                "designation": "4/16",
+                "description": "Brake control module (BCM) PRIVATE_CANARY",
+                "schematic_pages": [43, 44],
+                "location_pages": [204],
+            }
+        ],
+    }
+    data["component_cases"] = {
+        "4/16": {"observations": ["PRIVATE_CANARY person and VIN", "PRIVATE_CANARY raw log"]}
+    }
+    cache.write_text(json.dumps(data))
+    context = build_context(case, "COMPONENT:4/16")
+    component = context["component_reference"]
+    assert component["designation"] == "4/16"
+    assert component["descriptor_terms"] == ["brake", "control", "module"]
+    assert component["saved_observation_count"] == 2
+    assert component["component_operation_support"] == "unknown"
+    assert component["documented_module_reference"]["code"] == "BCM"
+    assert "PRIVATE_CANARY" not in json.dumps(context)
+    assert "anonymous_obd_history" not in context
+    with pytest.raises(ValueError, match="absent"):
+        build_context(case, "COMPONENT:4/17")
+    with pytest.raises(ValueError, match="short indexed"):
+        build_context(case, "COMPONENT:../../private")
+
+
+def test_component_without_verified_index_does_not_forward_description(case: Path) -> None:
+    cache = case.parent / "dashboard-data.json"
+    data = json.loads(cache.read_text())
+    data["wiring"] = {
+        "components": [{"designation": "7/42", "description": "Pressure sensor PRIVATE_CANARY"}]
+    }
+    cache.write_text(json.dumps(data))
+    component = build_context(case, "COMPONENT:7/42")["component_reference"]
+    assert component["descriptor_terms"] == []
+    assert component["index_provenance"] == "unverified"
+    assert component["saved_observation_count"] == 0
+
+
+@pytest.mark.parametrize("stored_reply_present", [True, False])
+def test_mismatched_stored_count_preserves_declared_count_and_unknown_absence(
+    case: Path, stored_reply_present: bool
+) -> None:
+    cache = case.parent / "dashboard-data.json"
+    data = json.loads(cache.read_text())
+    snapshot = data["sessions"][1]["data"]
+    if not stored_reply_present:
+        snapshot["stored"]["responses"] = []
+    snapshot["stored_count_mismatches"] = {"0x12": {"reported": 1, "observed": 0}}
+    snapshot["readiness"]["responses"][0]["dtc_count"] = 1
+    cache.write_text(json.dumps(data))
+    source = build_context(case, "overview")["anonymous_obd_history"][1]["responders"][0]
+    assert source["declared_dtc_count"] == 1
+    assert source["stored"]["codes"] == []
+    assert source["stored"]["count_mismatch"] is True
+    assert source["stored"]["complete"] is False
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ("pending_positive", "replied"),
+        ("negative_positive", "mixed"),
+        ("pending_only", "response_pending"),
+    ],
+)
+def test_interim_pending_is_superseded_only_for_its_responder(
+    case: Path, statuses: str, expected: str
+) -> None:
+    cache = case.parent / "dashboard-data.json"
+    data = json.loads(cache.read_text())
+    snapshot = data["sessions"][0]["data"]
+    final = snapshot["stored"]["responses"][0]
+    interim = {
+        "source_address": "0x12",
+        "status": "negative_response" if statuses == "negative_positive" else "response_pending",
+    }
+    snapshot["stored"]["responses"] = (
+        [interim]
+        + ([final] if statuses != "pending_only" else [])
+        + [{"source_address": "0x13", "status": "response_pending"}]
+    )
+    cache.write_text(json.dumps(data))
+    sources = build_context(case, "overview")["anonymous_obd_history"][0]["responders"]
+    assert sources[0]["stored"]["status"] == expected
+    assert sources[1]["stored"]["status"] == "response_pending"

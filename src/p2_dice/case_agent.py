@@ -13,6 +13,7 @@ from pathlib import Path
 
 from p2_dice.capabilities import controller_capabilities
 from p2_dice.modules import MODULES
+from p2_dice.wiring import DIGEST, IDENTIFIER, SOURCE, TITLE
 
 _MODULES = {module["code"]: module for module in MODULES}
 _PRIVATE = re.compile(
@@ -27,6 +28,9 @@ _SYSTEM = (
     "Distinguish documented model functions, imported observations and unknowns. "
     "Saved counts may repeat across reports and do not establish the current state. "
     "Anonymous emissions replies do not identify a Volvo module. "
+    "Shared drawing pages do not establish a direct wire connection. "
+    "For components, explain what evidence distinguishes inspect, repair and replace; "
+    "do not infer pinouts, installed variant or command support from index labels alone. "
     "State missing evidence and cite supplied public references when useful. Be concise."
 )
 _CODEX_CONFIG = (
@@ -118,6 +122,7 @@ def _history(sessions: list) -> list[dict]:
         if not isinstance(data, dict):
             continue
         responders: dict[str, dict] = {}
+        observed_codes: dict[tuple[str, str], set[str]] = {}
         for mode in ("stored", "pending", "readiness"):
             section = data.get(mode, {})
             if not isinstance(section, dict) or not isinstance(section.get("responses", []), list):
@@ -135,21 +140,37 @@ def _history(sessions: list) -> list[dict]:
                 status = status if status in statuses else "unknown"
                 if mode in ("stored", "pending"):
                     entry = target.setdefault(mode, {"status": status, "codes": []})
-                    if entry["status"] != status:
+                    if entry["status"] == "response_pending":
+                        entry["status"] = status
+                    elif status != "response_pending" and entry["status"] != status:
                         entry["status"] = "mixed"
                     codes = row.get("dtcs", [])
                     if status == "replied" and isinstance(codes, list):
-                        entry["codes"] = sorted(
-                            set(entry["codes"])
-                            | {
-                                code
-                                for code in codes
-                                if isinstance(code, str)
-                                and re.fullmatch(r"P[0-3][0-9A-F]{3}", code)
-                            }
-                        )[:16]
+                        known = observed_codes.setdefault((address, mode), set())
+                        known.update(
+                            code
+                            for code in codes
+                            if isinstance(code, str)
+                            and re.fullmatch(r"[PCBU][0-3][0-9A-F]{3}", code)
+                        )
+                        projected = sorted(code for code in known if code.startswith("P"))
+                        entry.update(
+                            codes=projected[:16],
+                            observed_code_count=len(known),
+                            codes_truncated=len(projected) > 16,
+                        )
                 else:
                     target["readiness_status"] = status
+                    if status != "replied":
+                        continue
+                    declared = row.get("dtc_count")
+                    if type(declared) is int and 0 <= declared <= 127:
+                        target["declared_dtc_count"] = (
+                            declared
+                            if "declared_dtc_count" not in target
+                            or target["declared_dtc_count"] == declared
+                            else None
+                        )
                     mil = row.get("mil_on")
                     if type(mil) is bool:
                         target["mil_on"] = (
@@ -163,6 +184,38 @@ def _history(sessions: list) -> list[dict]:
                             if key in monitors
                             and value in ("complete", "incomplete", "unsupported")
                         }
+        raw_mismatches = data.get("stored_count_mismatches", {})
+        mismatches = (
+            {key.upper(): value for key, value in raw_mismatches.items() if isinstance(key, str)}
+            if isinstance(raw_mismatches, dict)
+            else {}
+        )
+        for address, target in responders.items():
+            mismatch = mismatches.get(address)
+            if isinstance(mismatch, dict):
+                reported = mismatch.get("reported")
+                if (
+                    "declared_dtc_count" not in target
+                    and type(reported) is int
+                    and 0 <= reported <= 127
+                ):
+                    target["declared_dtc_count"] = reported
+            stored = target.setdefault(
+                "stored", {"status": "not_observed", "codes": [], "observed_code_count": 0}
+            )
+            count = target.get("declared_dtc_count")
+            observed = stored.get("observed_code_count", 0)
+            mismatch_present = address in mismatches or (type(count) is int and count != observed)
+            stored["count_mismatch"] = mismatch_present
+            stored["complete"] = (
+                False
+                if mismatch_present
+                or stored["status"] != "replied"
+                or stored.get("codes_truncated")
+                else observed == count
+                if type(count) is int
+                else None
+            )
         history.append(
             {
                 "status": data.get("status")
@@ -175,10 +228,171 @@ def _history(sessions: list) -> list[dict]:
     return history
 
 
+_COMPONENT_WORDS = frozenset(
+    [
+        "abs",
+        "air",
+        "alarm",
+        "amplifier",
+        "antenna",
+        "audio",
+        "awd",
+        "battery",
+        "brake",
+        "camshaft",
+        "capacitor",
+        "climate",
+        "clutch",
+        "coil",
+        "compressor",
+        "connector",
+        "control",
+        "controller",
+        "coolant",
+        "cooling",
+        "crankshaft",
+        "cruise",
+        "differential",
+        "diode",
+        "distribution",
+        "door",
+        "engine",
+        "exhaust",
+        "fan",
+        "fog",
+        "front",
+        "fuel",
+        "fuse",
+        "generator",
+        "ground",
+        "headlamp",
+        "heater",
+        "heating",
+        "ignition",
+        "injection",
+        "injector",
+        "intake",
+        "junction",
+        "knock",
+        "lamp",
+        "left",
+        "level",
+        "light",
+        "lighting",
+        "lock",
+        "mirror",
+        "module",
+        "motor",
+        "navigation",
+        "oil",
+        "oxygen",
+        "pedal",
+        "phone",
+        "pressure",
+        "pump",
+        "radio",
+        "rear",
+        "relay",
+        "reservoir",
+        "resistor",
+        "restraint",
+        "right",
+        "seat",
+        "sensor",
+        "siren",
+        "solenoid",
+        "speaker",
+        "speed",
+        "srs",
+        "stability",
+        "starter",
+        "steering",
+        "sunroof",
+        "switch",
+        "tank",
+        "temperature",
+        "throttle",
+        "traction",
+        "transmission",
+        "valve",
+        "voltage",
+        "washer",
+        "wheel",
+        "window",
+        "windshield",
+        "wiper",
+    ]
+)
+
+
+def _component_context(data: dict, selection: str) -> dict:
+    designation = selection.partition(":")[2]
+    if len(designation) > 16 or not re.fullmatch(IDENTIFIER, designation):
+        raise ValueError("Select a short indexed factory component designation")
+    wiring = data.get("wiring", {})
+    parts = wiring.get("components", []) if isinstance(wiring, dict) else []
+    matching = (
+        [
+            part
+            for part in parts
+            if isinstance(part, dict) and part.get("designation") == designation
+        ]
+        if isinstance(parts, list)
+        else []
+    )
+    if len(matching) != 1:
+        raise ValueError("Selected component is absent or ambiguous in the canonical wiring index")
+    part = matching[0]
+    source = wiring.get("source", {})
+    trusted = isinstance(source, dict) and source.get("sha256") == DIGEST
+    description = part.get("description", "")
+    words = (
+        set(re.findall(r"[a-z]+", description.lower()))
+        if trusted and isinstance(description, str)
+        else set()
+    )
+    terms = sorted(words & _COMPONENT_WORDS)[:16]
+    cases = data.get("component_cases", {})
+    record = cases.get(designation, {}) if isinstance(cases, dict) else {}
+    observations = record.get("observations", []) if isinstance(record, dict) else []
+    result: dict = {
+        "designation": designation,
+        "descriptor_terms": terms,
+        "reference": {"title": TITLE, "publication": "TP 3971202", "url": SOURCE},
+        "index_provenance": "known factory PDF" if trusted else "unverified",
+        "qualification": "Index keyword hints only; shared sheets are not direct connections. Model/variant and installed component remain unverified.",
+        "verified_component_operations": [],
+        "component_operation_support": "unknown",
+        "saved_observation_count": len(observations) if isinstance(observations, list) else None,
+        "observation_scope": "Count of saved private findings for this designation; text is excluded and count does not establish condition.",
+    }
+    if trusted:
+        for key in ("schematic_pages", "location_pages"):
+            pages = part.get(key, [])
+            result[key] = (
+                sorted({page for page in pages if type(page) is int and 1 <= page <= 265})[:8]
+                if isinstance(pages, list)
+                else []
+            )
+        codes = (
+            [code for code in _MODULES if re.search(rf"\b{code}\b", description, re.IGNORECASE)]
+            if isinstance(description, str)
+            else []
+        )
+        if (
+            designation.partition("/")[0] in ("3", "4", "5")
+            and "module" in words
+            and len(codes) == 1
+        ):
+            result["documented_module_reference"] = _MODULES[codes[0]]
+            result["documented_module_capabilities"] = controller_capabilities(codes[0])
+    return result
+
+
 def build_context(settings: Path, module: str) -> dict:
     module = module.upper()
-    if module != "OVERVIEW" and module not in _MODULES:
-        raise ValueError("Select a documented module or overview")
+    if module != "OVERVIEW" and module not in _MODULES and not module.startswith("COMPONENT:"):
+        raise ValueError("Select a documented module, overview or indexed COMPONENT:designation")
     if not settings.is_file():
         raise ValueError("Choose an existing case settings file")
     try:
@@ -191,6 +405,9 @@ def build_context(settings: Path, module: str) -> dict:
         "reference": "MY2004 XC70/P2; documented equipment is not an installed inventory",
         "selection": module,
     }
+    if module.startswith("COMPONENT:"):
+        context["component_reference"] = _component_context(data, module)
+        return context
     if module == "OVERVIEW":
         context["documented_modules"] = list(_MODULES)
     else:
@@ -247,7 +464,9 @@ def build_context(settings: Path, module: str) -> dict:
 def _environment(client: str) -> dict[str, str]:
     allowed = {"HOME", "PATH", "TMPDIR", "LANG", "LC_ALL"}
     allowed.update(
-        {"CODEX_HOME"} if client == "codex" else {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
+        {"CODEX_HOME"}
+        if client == "codex"
+        else {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "USER"}
     )
     env = {key: value for key, value in os.environ.items() if key in allowed}
     env.update(NO_COLOR="1", DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")

@@ -44,3 +44,19 @@ Claude native OAuth environment is forwarded only to Claude. Finder fallback
 paths include executable Homebrew locations and `~/.local/bin/claude`; shell
 functions and aliases are never executed. Installed CLI flags must be supported;
 unsupported configurations fail without silently changing route or auth method.
+
+
+A component panel sends `COMPONENT:4/16` in the same third position. Only a short
+factory designation present exactly once in the cached wiring index is accepted.
+Its context contains the designation, fixed public reference metadata and safe
+normalized descriptor terms when the index names the known factory PDF digest.
+Raw descriptions and private findings are not forwarded. `component_cases` saved
+findings contribute only their count. A controller-label match may add public
+module documentation; it does not establish installed identity or command support.
+Shared drawing pages do not establish direct wire connections. The answer can
+outline what to inspect or measure and what evidence supports repair or replacement.
+Stored-code history retains declared counts and explicit incomplete/mismatch
+markers; final successful replies supersede interim pending for the same responder.
+
+Claude inherits the existing USER identity because its native subscription lookup
+requires it on macOS. Its value is never included in case context or printed.
