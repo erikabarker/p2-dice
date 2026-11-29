@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -93,4 +94,5 @@ def build_console(
     encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
     html = template.replace("__CASE_DATA__", encoded)
     with output.open("x", encoding="utf-8") as stream:
+        os.fchmod(stream.fileno(), 0o600)
         stream.write(html)
