@@ -1,4 +1,6 @@
-from contextlib import nullcontext
+import json
+import sys
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -45,8 +47,6 @@ def test_incomplete_or_negative_clear_is_never_retried(events: bytes) -> None:
 
 
 def test_cli_clear_has_a_dedicated_usb_link(monkeypatch, capsys) -> None:
-    import sys
-
     link = scripted_clear(packet(event(b"", confirm=True)) + response("48 6b 12 44"))
     monkeypatch.setitem(
         sys.modules,
@@ -55,3 +55,26 @@ def test_cli_clear_has_a_dedicated_usb_link(monkeypatch, capsys) -> None:
     )
     assert main(["clear-emissions-codes"]) == 0
     assert '"acknowledged_by": "0x12"' in capsys.readouterr().out
+
+
+def test_waits_for_terminal_clear_reply_without_resending() -> None:
+    events = response("48 6b 12 7f 04 78") + response("48 6b 12 44")
+    link = scripted_clear(events + packet(event(b"", confirm=True)))
+    assert clear_emissions_codes(link) == 0x12
+    assert len([request for request in link.writes if request[0] == 0x84]) == 1
+
+
+def test_snapshot_keeps_collected_data_on_usb_interface_close_error(monkeypatch, capsys) -> None:
+    from p2_dice import snapshot
+
+    @contextmanager
+    def broken_close():
+        yield object()
+        raise OSError("lost interface on close")
+
+    monkeypatch.setitem(sys.modules, "p2_dice._iokit", SimpleNamespace(preclear_link=broken_close))
+    monkeypatch.setattr(snapshot, "read_snapshot", lambda _: {"status": "complete", "stored": []})
+    assert main(["emissions-snapshot"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["stored"] == []
+    assert report["usb_close_error"] == "lost interface on close"

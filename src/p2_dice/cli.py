@@ -76,8 +76,14 @@ def emissions_snapshot() -> int:
     from p2_dice._iokit import preclear_link
     from p2_dice.snapshot import read_snapshot
 
-    with preclear_link() as link:
-        result = read_snapshot(link)
+    result = None
+    try:
+        with preclear_link() as link:
+            result = read_snapshot(link)
+    except OSError as error:
+        if result is None:
+            raise
+        result.update(status="partial", usb_close_error=str(error))
     result["time"] = datetime.now().astimezone().isoformat()
     print(json.dumps(result, indent=2))
     if result["status"] == "partial":
@@ -92,16 +98,16 @@ def emissions_clear() -> int:
 
     with clear_emissions_link() as link:
         source = clear_emissions_codes(link)
-    print(
-        json.dumps(
-            {
-                "time": datetime.now().astimezone().isoformat(),
-                "operation": "clear emissions codes",
-                "acknowledged_by": f"0x{source:02X}",
-            },
-            indent=2,
+        print(
+            json.dumps(
+                {
+                    "time": datetime.now().astimezone().isoformat(),
+                    "operation": "clear emissions codes",
+                    "acknowledged_by": f"0x{source:02X}",
+                },
+                indent=2,
+            )
         )
-    )
     return 0
 
 

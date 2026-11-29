@@ -21,6 +21,8 @@ def clear_emissions_codes(link: _BulkLink) -> int:
                 frame = decode_iso9141_data(event, channel)
                 if frame is not None:
                     if frame[3:5] == b"\x7f\x04" and len(frame) == 7:
+                        if frame[5] == 0x78:
+                            continue
                         raise OSError(f"ECU 0x{frame[2]:02X} rejected clear (0x{frame[5]:02X})")
                     if frame[3:-1] != b"\x44" or frame[2] == 0xF1:
                         raise ValueError("Unexpected response to emissions clear")
