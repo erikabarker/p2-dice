@@ -151,12 +151,12 @@ struct CaseData: Decodable {
     }
     let source: Source
   }
-  struct Capture: Decodable {
+  struct Capture: Decodable, Hashable {
     let module, status: String
-    let response_can_id: String?
+    let response_can_id, trace_sha256, `protocol`, evidence: String?
     let identification: Identification?
     let dtcs: [String]?
-    struct Identification: Decodable { let hardware_part_number: String }
+    struct Identification: Decodable, Hashable { let hardware_part_number: String }
     var summary: String {
       ([
         status.replacingOccurrences(of: "_", with: " "), response_can_id,
@@ -195,10 +195,17 @@ struct CaseData: Decodable {
       struct Transaction: Decodable {
         let operation: String?
         let status: String
+        let request_record: Int?
+        let reply_records: [Int]?
+        let error: String?
+        let result: Capture?
       }
+      let trace_sha256: String?
+      let record_count: Int?
       let transactions: [Transaction]
     }
     let name: String
+    let source_uri: String?
     let data: Body
   }
   var archivedFaults: [String] {

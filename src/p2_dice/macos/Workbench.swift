@@ -76,6 +76,7 @@ struct Workbench: View {
   @ViewState private var sheet: SheetPage?
   @ViewState private var replay: [String] = []
   @ViewState private var logFilter = ""
+  @ViewState private var scanResults = false
   @ViewState private var symptomEntry = false
   @ViewState private var symptom = ""
   @ViewState private var playback: Task<Void, Never>?
@@ -119,6 +120,7 @@ struct Workbench: View {
             HStack {
               Text("Vehicle network").font(.title3.bold())
               Spacer()
+              Button("Scan results") { scanResults = true }.disabled(store.data == nil)
               Picker("Network", selection: $network) {
                 ForEach(["All", "High-speed", "Low-speed"], id: \.self) { Text($0) }
               }.frame(width: 180)
@@ -282,6 +284,9 @@ struct Workbench: View {
       }.frame(minWidth: 650, minHeight: 540)
     }
     .sheet(isPresented: $agent) { agentPanel }
+    .sheet(isPresented: $scanResults) {
+      if let data = store.data { ModuleScanResults(data: data) }
+    }
     .sheet(isPresented: $symptomEntry) {
       VStack(alignment: .leading, spacing: 12) {
         Text("Report a vehicle symptom").font(.headline)
