@@ -141,8 +141,12 @@ def build_console(
     lighting: list[Lamp] | None = None,
     lamp_warnings: list[dict] | None = None,
     parts: list[dict] | None = None,
+    component_findings: list[dict] | None = None,
+    case_observations: list[str] | None = None,
 ) -> None:
     from p2_dice.capabilities import controller_capabilities
+    from p2_dice.component_details import component_details
+    from p2_dice.component_history import apply_findings
     from p2_dice.fill_log import fill_intervals
     from p2_dice.lighting import lighting_catalog
     from p2_dice.modules import MODULES
@@ -201,7 +205,12 @@ def build_console(
                 result = transaction.get("result")
                 if transaction["status"] == "replied" and isinstance(result, dict):
                     decoded.append(result)
+    modules = [dict(m, capability=controller_capabilities(m["code"])) for m in MODULES]
+    details = component_details(index, modules, decoded)
+    apply_findings(details, component_findings or [])
     payload = {
+        "component_cases": details,
+        "case_observations": case_observations or [],
         "parts": parts or [],
         "lamp_warnings": lamp_warnings or [],
         "lighting": lighting_catalog() if lighting is None else lighting,
@@ -213,7 +222,7 @@ def build_console(
         ],
         "trips": trip_reports,
         "fills": fill_intervals(fills) if fills else [],
-        "modules": [dict(m, capability=controller_capabilities(m["code"])) for m in MODULES],
+        "modules": modules,
         "wiring": index,
         "captures": decoded,
         "sessions": sessions,

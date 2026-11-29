@@ -28,6 +28,8 @@ def refresh(
     condition: str | None = None,
     warning: str | None = None,
     part: str | None = None,
+    finding: tuple[str, str, str] | None = None,
+    symptom: str | None = None,
 ) -> tuple[Path, int]:
     case = json.loads(settings.read_text())
     base = settings.resolve().parent
@@ -42,6 +44,7 @@ def refresh(
             archive.glob("d2-*.trace"), key=lambda path: (path.stat().st_mtime_ns, path.name)
         )
         with tempfile.TemporaryDirectory(dir=archive) as scratch:
+            from p2_dice.component_history import findings, record_finding, record_symptom, symptoms
             from p2_dice.lamp_history import (
                 apply_observations,
                 record_observation,
@@ -51,6 +54,13 @@ def refresh(
             from p2_dice.lighting import lighting_catalog
             from p2_dice.prices import case_prices
 
+            wiring = base / case["wiring"] if case.get("wiring") else None
+            if action == "symptom":
+                record_symptom(archive, Path(scratch), symptom or "")
+            if action == "component":
+                if finding is None:
+                    raise ValueError("Supply the component, finding type and observation")
+                record_finding(archive, Path(scratch), wiring, *finding)
             parts = case_prices(archive, Path(scratch), part if action == "prices" else None)
             lighting = lighting_catalog()
             if action == "lamp":
@@ -87,7 +97,7 @@ def refresh(
                 build_console(
                     page,
                     [base / s for s in case.get("snapshots", [])],
-                    base / case["wiring"] if case.get("wiring") else None,
+                    wiring,
                     base / case["manual"] if case.get("manual") else None,
                     trips=[base / s for s in case.get("trips", [])],
                     fills=base / case["fills"] if case.get("fills") else None,
@@ -95,6 +105,8 @@ def refresh(
                     scans=scans,
                     lighting=lighting,
                     parts=parts,
+                    component_findings=findings(archive),
+                    case_observations=symptoms(archive),
                     lamp_warnings=warning_history(archive),
                     native_snapshot=Path(staging) / "dashboard-data.json",
                 )
@@ -161,6 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("settings", type=Path)
     actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("native-component").add_argument(
+        "finding", nargs=3, metavar=("DESIGNATION", "KIND", "TEXT")
+    )
     actions.add_parser("native-prices").add_argument("part")
     actions.add_parser("native-lamp-warning").add_argument("warning")
     observer = actions.add_parser(
@@ -168,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     observer.add_argument("lamp")
     observer.add_argument("condition", choices=("lit", "out", "intermittent"))
+    actions.add_parser("native-symptom").add_argument("symptom")
     actions.add_parser("native-refresh")
     actions.add_parser("native-discover")
     actions.add_parser("native-import").add_argument("trace", type=Path)
@@ -189,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
             getattr(args, "condition", None),
             getattr(args, "warning", None),
             getattr(args, "part", None),
+            tuple(args.finding) if hasattr(args, "finding") else None,
+            getattr(args, "symptom", None),
         )
         if not args.action.startswith("native-"):
             subprocess.run(["/usr/bin/open", str(output)], check=True)

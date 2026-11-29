@@ -11,6 +11,7 @@ from test_console import embedded
 from test_d2_scan import ECM_REPLY, ECM_REQUEST
 
 from p2_dice.case_app import install, refresh
+from p2_dice.wiring import DIGEST
 
 
 def test_case_reopens_mixed_trace_once_and_keeps_failed_import_out(tmp_path: Path) -> None:
@@ -131,3 +132,41 @@ def test_visual_lamp_history_survives_reopen_without_attributing_a_cluster_warni
         refresh(case, "lamp-warning", warning="unrecognized")
     assert len(list((tmp_path / "scans").glob("lamp-*.json"))) == 2
     assert len(list((tmp_path / "scans").glob("cluster-*.json"))) == 1
+
+
+def test_unassigned_symptom_persists_without_blaming_any_component(tmp_path: Path) -> None:
+    case = tmp_path / "workbench-case.json"
+    case.write_text(json.dumps({"archive": "scans"}))
+    refresh(case, "symptom", symptom="Airflow occasionally stops.")
+    page, _ = refresh(case, "refresh")
+    report = embedded(page)
+    assert report["case_observations"][0].endswith(" · Reported · Airflow occasionally stops.")
+    assert not list((tmp_path / "scans").glob("component-*.json"))
+    assert not report["captures"]
+
+
+def test_findings_stay_with_their_designation_across_reopens(tmp_path: Path) -> None:
+    settings = tmp_path / "case.json"
+    settings.write_text(json.dumps({"archive": "scans", "wiring": "index.json"}))
+    index = {
+        "source": {
+            "url": "https://example.org/index.pdf",
+            "title": "Test",
+            "page_count": 265,
+            "sha256": DIGEST,
+        },
+        "components": [
+            {"designation": key, "description": name, "pages": [1]}
+            for key, name in [("1/1", "Battery"), ("6/28", "Passenger compartment fan")]
+        ],
+    }
+    (tmp_path / "index.json").write_text(json.dumps(index))
+    refresh(settings, "component", finding=("6/28", "tested", "Synthetic bench observation"))
+    refresh(settings, "component", finding=("6/28", "part-number", "FIXTURE-123"))
+    page, _ = refresh(settings, "refresh")
+    report = embedded(page)["component_cases"]
+    assert report["6/28"]["part_number"] == "FIXTURE-123"
+    assert len(report["6/28"]["observations"]) == 2
+    assert not report["1/1"]["observations"]
+    with pytest.raises(ValueError, match="absent from the selected index"):
+        refresh(settings, "component", finding=("6/99", "tested", "Synthetic"))
