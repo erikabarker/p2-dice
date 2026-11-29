@@ -27,6 +27,7 @@ def refresh(
     lamp: str | None = None,
     condition: str | None = None,
     warning: str | None = None,
+    part: str | None = None,
 ) -> tuple[Path, int]:
     case = json.loads(settings.read_text())
     base = settings.resolve().parent
@@ -48,7 +49,9 @@ def refresh(
                 warning_history,
             )
             from p2_dice.lighting import lighting_catalog
+            from p2_dice.prices import case_prices
 
+            parts = case_prices(archive, Path(scratch), part if action == "prices" else None)
             lighting = lighting_catalog()
             if action == "lamp":
                 record_observation(archive, lighting, lamp, condition)
@@ -91,6 +94,7 @@ def refresh(
                     discovery=discoveries,
                     scans=scans,
                     lighting=lighting,
+                    parts=parts,
                     lamp_warnings=warning_history(archive),
                     native_snapshot=Path(staging) / "dashboard-data.json",
                 )
@@ -157,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("settings", type=Path)
     actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("native-prices").add_argument("part")
     actions.add_parser("native-lamp-warning").add_argument("warning")
     observer = actions.add_parser(
         "native-lamp", help="Save a visual lamp check in the private case"
@@ -183,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
             getattr(args, "lamp", None),
             getattr(args, "condition", None),
             getattr(args, "warning", None),
+            getattr(args, "part", None),
         )
         if not args.action.startswith("native-"):
             subprocess.run(["/usr/bin/open", str(output)], check=True)

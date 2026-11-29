@@ -140,6 +140,7 @@ def build_console(
     native_snapshot: Path | None = None,
     lighting: list[Lamp] | None = None,
     lamp_warnings: list[dict] | None = None,
+    parts: list[dict] | None = None,
 ) -> None:
     from p2_dice.capabilities import controller_capabilities
     from p2_dice.fill_log import fill_intervals
@@ -201,6 +202,7 @@ def build_console(
                 if transaction["status"] == "replied" and isinstance(result, dict):
                     decoded.append(result)
     payload = {
+        "parts": parts or [],
         "lamp_warnings": lamp_warnings or [],
         "lighting": lighting_catalog() if lighting is None else lighting,
         "scan_batches": batches,
