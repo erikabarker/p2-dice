@@ -70,7 +70,8 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
                 dt = timestamp - start
                 if dt <= 0:
                     raise ValueError(f"line {reader.line_num}: timestamps must increase")
-                if dt > max_gap_s or start_speed is None or speed is None:
+                beyond_gap = dt - max_gap_s > max(math.ulp(start), math.ulp(timestamp))
+                if beyond_gap or start_speed is None or speed is None:
                     skipped += dt
                     gaps += 1
                 else:

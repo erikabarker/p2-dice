@@ -46,7 +46,7 @@ def test_complete_trip_converts_to_us_mpg(
 ) -> None:
     path = tmp_path / "complete.csv"
     path.write_text(
-        "elapsed_s,speed_kph,fuel_rate_lph,status\n0,,,support\n1,48.28032,3.785411784,ok\n6,48.28032,3.785411784,ok\n"
+        "elapsed_s,speed_kph,fuel_rate_lph,status\n0,,,support\n3.3,48.28032,3.785411784,ok\n8.3,48.28032,3.785411784,ok\n"
     )
     assert main(["trip-efficiency", str(path)]) == 0
     assert json.loads(capsys.readouterr().out)["us_mpg"] == pytest.approx(30)
