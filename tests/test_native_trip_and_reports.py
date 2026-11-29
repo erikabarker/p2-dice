@@ -7,7 +7,12 @@ import pytest
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="native macOS workbench checks")
 @pytest.mark.parametrize(
-    ("model", "check"), [("TripLive", "TripLiveCheck"), ("ReportArchive", "ScanReportsCheck")]
+    ("model", "check"),
+    [
+        ("TripLive", "TripLiveCheck"),
+        ("ReportArchive", "ScanReportsCheck"),
+        ("RepairArchive", "RepairArchiveCheck"),
+    ],
 )
 def test_native_model(tmp_path: Path, model: str, check: str) -> None:
     tests = Path(__file__).resolve().parent

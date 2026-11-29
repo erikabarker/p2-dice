@@ -73,6 +73,7 @@ struct Workbench: View {
   @ViewState private var question = ""
   @ViewState private var agent = false
   @ViewState private var reports = false
+  @ViewState private var repairs = false
   @ViewState private var probe = false
   @ViewState private var sheet: SheetPage?
   @ViewState private var replay: [String] = []
@@ -104,6 +105,10 @@ struct Workbench: View {
           viewPicker.pickerStyle(.segmented).fixedSize()
           viewPicker.pickerStyle(.menu).fixedSize()
         }
+        Button("Repairs") { repairs = true }
+          .sheet(isPresented: $repairs) {
+            RepairsView(settings: { try store.resourcePath("case-path") })
+          }
         Button {
           agent = true
         } label: {

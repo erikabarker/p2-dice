@@ -6,6 +6,14 @@ Open the app from Finder. The vehicle plan shows 11 controller locations from th
 
 **Parked signal check** reads the standard OBD signals advertised by each responding source. The program keeps partial replies and unknowns. Confirming the installed Volvo controller inventory still requires manufacturer-specific replies from the vehicle.
 
+**Repairs** lists open work by urgency. Select a task to see the reason and source, mark it done or attach an original receipt photo. Completed repairs retain the time they were marked done and can receive a photo later.
+
+Keep the list in `repairs.json` inside the private case's configured archive. Each entry needs a stable lowercase kebab-case ID, a title, and a priority of `urgent`, `soon` or `can_wait`. The optional `detail` and `source` fields are plain text. Opening or refreshing Repairs picks up changes to pending work. The app preserves the original completed entry and receipt in `repair-history/`.
+
+```json
+[{"id":"check-air-filter","title":"Inspect air filter","priority":"can_wait","source":"Service notes"}]
+```
+
 **Ask agent** sends a question and selected diagnostic context through the chosen local Codex or Claude command-line client. It requires that client's supported subscription sign-in. A question can consume plan usage. Reading the archive, browsing controller diagrams and importing traces work offline.
 
 ## Build for a private case
