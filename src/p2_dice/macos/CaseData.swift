@@ -585,6 +585,10 @@ final class CaseStore: ObservableObject {
             return
           }
           if action == "native-session" {
+            if result.0 == 0 && generation == connectionGeneration && adapters == 1
+              && recognizedVehicle != .matched && recognizedVehicle != .differentVehicle {
+              recognizedVehicle = .unidentified
+            }
             sessionStatus =
               result.0 == 0
               ? "Session finished · see archived ECU results"
