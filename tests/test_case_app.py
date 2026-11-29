@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,19 @@ def test_empty_probe_does_not_erase_previous_source_evidence(tmp_path: Path) -> 
     result = embedded(page)
     assert [r["data"]["sources"] for r in result["discoveries"]] == [[source], []]
     assert result["captures"] == []
+
+
+def test_replay_retains_import_order_after_reopening(tmp_path: Path) -> None:
+    settings = tmp_path / "case.json"
+    settings.write_text(json.dumps({"archive": "archive"}))
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    for name, stamp in [("d2-ffff.trace", 1), ("d2-aaaa.trace", 2)]:
+        trace = archive / name
+        trace.write_text(ECM_REQUEST + "\n" + ECM_REPLY)
+        os.utime(trace, (stamp, stamp))
+    page, _ = refresh(settings, "refresh")
+    assert [row["name"] for row in embedded(page)["scan_batches"]] == [
+        "d2-ffff.trace",
+        "d2-aaaa.trace",
+    ]

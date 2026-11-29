@@ -30,7 +30,9 @@ def refresh(settings: Path, action: str, trace: Path | None = None) -> tuple[Pat
     with (archive / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         discoveries = sorted(archive.glob("obd-*.json"))
-        scans = sorted(archive.glob("d2-*.trace"))
+        scans = sorted(
+            archive.glob("d2-*.trace"), key=lambda path: (path.stat().st_mtime_ns, path.name)
+        )
         with tempfile.TemporaryDirectory(dir=archive) as scratch:
             if action == "import":
                 from p2_dice.d2_scan import import_d2_scan

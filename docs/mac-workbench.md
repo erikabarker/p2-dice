@@ -22,6 +22,6 @@ Optional `snapshots` and `trips` contain ordered lists of files. Optional `wirin
 uv run --locked python -m p2_dice.case_app /absolute/private/workbench-case.json install '/absolute/private/XC70 Workbench.app'
 ```
 
-Installation compiles a local SwiftUI/AppKit executable, prepares the case and signs the bundle for local use. The app uses the Python environment and case file selected at build time. Keep both at their original paths or rebuild the app for their new locations. The adjacent `dashboard-data.json` feeds the native window. The standalone `electrical-workbench.html` also includes trip and fuel-receipt analysis.
+Installation compiles a local SwiftUI/AppKit executable, prepares the case and signs the bundle for local use. The app uses the Python environment and case file selected at build time. Keep both at their original paths or rebuild the app for their new locations. The native **Trips** view displays observed distance, signal coverage, trip MPG where measured and full-to-full receipt intervals. The adjacent `dashboard-data.json` feeds the native window. The standalone `electrical-workbench.html` also includes trip and fuel-receipt analysis.
 
 The vehicle illustration was generated for this project. The pin locations use the local factory manual, TP 3971202, PDF pages 215 and 217–220. Each pin links to its own source page when the case contains the indexed manual.
