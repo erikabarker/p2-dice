@@ -36,6 +36,7 @@ struct Workbench: View {
   @ObservedObject var store: CaseStore
   @ViewState private var selected = "ECM"
   @ViewState private var mode = "Vehicle plan"
+  @AppStorage("TripMetricUnits") private var metric = false
   @ViewState private var shoppingCode: String?
   private var shoppingPart: CaseData.Part? {
     store.data?.parts?.first { $0.code == shoppingCode } ?? store.data?.parts?.first
@@ -187,6 +188,8 @@ struct Workbench: View {
                   store.run("native-prices", [part.code])
                 }
               }
+            } else if mode == "Trips" {
+              TripTrend(samples: store.liveTrip.recent, metric: metric)
             } else if mode == "Components" {
               if let part = activePart, let wiring = store.data?.wiring {
                 ComponentInspector(
@@ -232,11 +235,12 @@ struct Workbench: View {
         }
         Spacer()
         Toggle(
-          "Read on next connection",
+          "Read emissions on connection",
           isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })
         )
         .disabled(store.busy)
-        Button("Read now") { store.beginSession() }.disabled(store.busy || store.adapters != 1)
+        Button("Read emissions now") { store.beginSession() }.disabled(
+          store.busy || store.adapters != 1)
       }.padding(.horizontal, 10).padding(.top, 6)
       HStack {
         Button("Refresh archive") { store.run("native-refresh") }

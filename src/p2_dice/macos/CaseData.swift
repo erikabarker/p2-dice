@@ -315,7 +315,9 @@ final class CaseStore: ObservableObject {
 
   var tripSources: [String] {
     guard let data else { return [] }
-    var sources = Set(data.discoveries.flatMap { $0.data.sources.map(\.source_address) })
+    var sources = Set(data.discoveries.flatMap {
+      $0.data.sources.filter { $0.signals.values.contains("advertised") }.map(\.source_address)
+    })
     for entry in data.sessions {
       for section in [entry.data.stored, entry.data.pending, entry.data.readiness] {
         for response in section.responses ?? [] where response.status == "replied" {
@@ -340,6 +342,8 @@ final class CaseStore: ObservableObject {
       process.standardOutput = output
       process.standardError = output
       try process.run()
+      let activity = ProcessInfo.processInfo.beginActivity(
+        options: .idleSystemSleepDisabled, reason: "Recording the current DiCE trip")
       busy = true
       tripActive = true
       tripStopping = false
@@ -364,9 +368,11 @@ final class CaseStore: ObservableObject {
           }
         } catch {
           failure = error.localizedDescription
+          try? output.fileHandleForReading.close()
           stopTrip()
         }
         await Task.detached { process.waitUntilExit() }.value
+        ProcessInfo.processInfo.endActivity(activity)
         try? tripInput?.close()
         tripInput = nil
         if process.terminationStatus != 0 || failure != nil {
@@ -449,7 +455,7 @@ final class CaseStore: ObservableObject {
             sessionStatus =
               result.0 == 0
               ? "Session finished · see archived ECU results"
-              : "Session incomplete · see Activity; retry with Read now"
+              : "Session incomplete · see Activity; retry with Read emissions now"
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
           if question != nil { agentReply = result.1 }
@@ -457,14 +463,14 @@ final class CaseStore: ObservableObject {
             "\(status) · \(action)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
           if question == nil { reload() }
         } catch {
-          if action == "native-session" { sessionStatus = "Read failed · retry with Read now" }
+          if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
           events.append("\(action) · \(error.localizedDescription)")
           if question != nil { agentReply = error.localizedDescription }
         }
         busy = false
       }
     } catch {
-      if action == "native-session" { sessionStatus = "Read failed · retry with Read now" }
+      if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
       events.append(error.localizedDescription)
     }
   }

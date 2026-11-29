@@ -1,5 +1,21 @@
 # Read-only OBD trip recorder
 
+In the Mac app, open **Trips** with the car parked. Select an address from a
+previous parked read. **Parked signal check** can distinguish the responders
+that advertise speed, RPM, load, airflow or fuel rate. Start recording while
+parked and check for fresh readings before driving. A passenger can switch
+the live chart between speed, engine load and fuel rate, or change display
+units. The recorder keeps collecting the same supported signals. After
+parking, choose **Stop and save** to add the recording to the private case.
+
+The highway comparison groups observed intervals from 50 to under 75 mph in
+5 mph ranges. Both endpoint speeds must fall in the same range, at most five
+seconds apart. Each row shows measured time, time-weighted calculated engine
+load where available, and US gallons per 100 miles when direct fuel readings
+cover those intervals. Large gaps and crossings between ranges are omitted.
+Traffic, grade, wind and A/C can all change the comparison. Repeat the same
+stretch in the same direction before attributing a difference to a change.
+
 Build with `uv sync --locked`. First validate operation while parked. The recorder
 has synthetic offline coverage; road recording and this car's telemetry PID support
 have not been demonstrated. Choose one ECU source address established by an earlier

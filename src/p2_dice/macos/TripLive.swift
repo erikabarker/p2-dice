@@ -16,6 +16,7 @@ struct TripLive {
   var source = ""
   var state = "Ready"
   private(set) var latest: TripSample?
+  private(set) var recent: [TripSample] = []
   private(set) var distanceKm = 0.0
   private(set) var coveredSeconds = 0.0
   private(set) var stoppedRunningSeconds = 0.0
@@ -23,6 +24,8 @@ struct TripLive {
   private(set) var samples = 0
 
   mutating func receive(_ row: TripSample) {
+    recent.removeAll { $0.elapsed_s < row.elapsed_s - 60 }
+    recent.append(row)
     if row.measured {
       samples += 1
       if let prev = latest, prev.measured {
