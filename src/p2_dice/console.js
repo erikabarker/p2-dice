@@ -287,7 +287,7 @@ function compareMonitors(d, earlier, current) {
 	const changed = [];
 	for (const now of current.readiness.responses ?? []) {
 		const old = earlier.readiness.responses.find(
-			(x) => x.source_address === now.source_address,
+			(x) => x.source_address === now.source_address && x.monitors,
 		);
 		if (!old?.monitors || !now.monitors) continue;
 		for (const [name, after] of Object.entries(now.monitors)) {
@@ -367,7 +367,7 @@ function renderSession(d, s, i) {
 			],
 		]) {
 			const reading = r.freeze_frame.pids[pid]?.responses?.find(
-				(x) => x.source_address === t.source_address,
+				(x) => x.source_address === t.source_address && x.data_hex,
 			);
 			const hex = reading?.data_hex?.replaceAll(" ", "");
 			if (
