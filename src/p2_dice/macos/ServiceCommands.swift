@@ -1,9 +1,11 @@
 import SwiftUI
 
+private typealias ViewState<Value> = SwiftUI.State<Value>
+
 struct ServiceCommands: View {
   @ObservedObject var store: CaseStore
   @Environment(\.dismiss) private var dismiss
-  @State private var confirmClear = false
+  @ViewState private var confirmClear = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
