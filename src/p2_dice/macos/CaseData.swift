@@ -43,7 +43,16 @@ struct CaseData: Decodable {
   let scan_batches: [Batch]
 
   struct Wiring: Decodable {
-    struct Source: Decodable { let local_url: URL? }
+    struct Source: Decodable {
+      let local_url: URL?
+      let sha256: String?
+      var factoryManual: URL? {
+        guard sha256 == "71f682c85282e8e802e6f16638134b90b791503978912261d61daf853ecf8b12",
+          let local_url, local_url.isFileURL
+        else { return nil }
+        return local_url
+      }
+    }
     let source: Source
   }
   struct Capture: Decodable {
@@ -78,6 +87,8 @@ struct CaseData: Decodable {
         let source_address: String
         let signals: [String: String]
       }
+      let status: String
+      let error, cleanup_error, usb_close_error: String?
       let sources: [Source]
     }
     let name: String
@@ -123,11 +134,21 @@ struct CaseData: Decodable {
       }
     }
     for discovery in discoveries {
-      for row in discovery.data.sources {
-        let signals = row.signals.filter { $0.value == "advertised" }.keys.sorted()
-        lines.append(
-          "\(discovery.name)  ·  \(row.source_address)  ·  advertised: \(signals.isEmpty ? "none reported" : signals.joined(separator: ", "))"
-        )
+      let report = discovery.data
+      var header = "\(discovery.name) · Discovery \(report.status)"
+      if report.sources.isEmpty { header += " · No responding sources recorded" }
+      for (stage, error) in [
+        ("Read", report.error), ("Cleanup", report.cleanup_error),
+        ("USB close", report.usb_close_error),
+      ] {
+        if let error { header += " · \(stage): \(error)" }
+      }
+      lines.append(header)
+      for row in report.sources {
+        let signals = row.signals.sorted { $0.key < $1.key }.map {
+          "\($0.key): \($0.value.replacingOccurrences(of: "_", with: " "))"
+        }
+        lines.append("\(row.source_address) · \(signals.joined(separator: ", "))")
       }
     }
     for batch in scan_batches {

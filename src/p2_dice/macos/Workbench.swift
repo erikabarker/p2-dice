@@ -175,7 +175,7 @@ struct Workbench: View {
         Text(item.system).foregroundStyle(.secondary)
         if let pin = pins.first(where: { $0.id == selected }) {
           Text(pin.region).font(.callout)
-          if let url = store.data?.wiring?.source.local_url, url.isFileURL {
+          if let url = store.data?.wiring?.source.factoryManual {
             Button {
               sheet = SheetPage(url: url, number: pin.page)
             } label: {
