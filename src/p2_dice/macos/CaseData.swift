@@ -344,7 +344,9 @@ final class CaseStore: ObservableObject {
     switch adapters {
     case nil: return "USB presence unavailable"
     case 0: return "DiCE disconnected"
-    case 1: return recognizedVehicle?.label ?? (sessionStatus.isEmpty ? "DiCE attached · ECU unverified" : sessionStatus)
+    case 1:
+      if !sessionStatus.isEmpty { return sessionStatus }
+      return recognizedVehicle?.label ?? "DiCE attached · ECU unverified"
     default: return "Multiple DiCE adapters · select one by disconnecting the others"
     }
   }
@@ -591,7 +593,7 @@ final class CaseStore: ObservableObject {
             }
             sessionStatus =
               result.0 == 0
-              ? "Session finished · see archived ECU results"
+              ? (recognizedVehicle == nil ? "Session finished · see archived ECU results" : "")
               : "Session incomplete · see Activity; retry with Read emissions now"
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
@@ -630,6 +632,12 @@ final class CaseStore: ObservableObject {
         }
       }
     } catch {
+      if action == "recognize-vehicle" {
+        readAfterRecognition = false
+        recognizedVehicle = .unavailable
+        sessionStatus = ""
+        return
+      }
       if clear { emissionsClearError = error.localizedDescription }
       if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
       events.append(error.localizedDescription)
