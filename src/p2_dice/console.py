@@ -25,7 +25,12 @@ def _snapshot(path: Path) -> dict:
             raise ValueError(f"{path.name} has an invalid {key} section")
         if any(not isinstance(row, dict) for row in item.get("responses", [])):
             raise ValueError(f"{path.name} has invalid {key} response records")
-    return {"name": path.name, "sha256": digest, "data": data}
+    return {
+        "name": path.name,
+        "source_uri": path.resolve().as_uri(),
+        "sha256": digest,
+        "data": data,
+    }
 
 
 def build_console(

@@ -56,8 +56,13 @@ const modules = data.modules,
 	parts = wiring?.components ?? [],
 	captures = data.captures,
 	sessions = data.sessions;
-const views = ["Electrical index", "Controllers", "Diagnostic records"];
-let view = parts.length ? 0 : 1,
+const views = [
+	"Electrical index",
+	"Controllers",
+	"Diagnostic records",
+	"Drawing sheets",
+];
+let view = 1,
 	selected = 0;
 for (const [count, label] of [
 	[parts.length, "Indexed components"],
@@ -74,9 +79,9 @@ for (const [i, name] of views.entries()) {
 }
 for (const system of ["All systems", ...new Set(modules.map((m) => m.system))])
 	add(el("system"), "option", system);
-function switchView(i, q = "") {
+function switchView(i, q = "", initialSelection = 0) {
 	view = i;
-	selected = 0;
+	selected = initialSelection;
 	el("query").value = q;
 	el("system").selectedIndex = 0;
 	el("system").hidden = i !== 1;
@@ -84,6 +89,7 @@ function switchView(i, q = "") {
 		"Search designation or component name",
 		"Search controller, reading or function",
 		"Search saved diagnostic records",
+		"Search drawing title or PDF page",
 	][i];
 	Array.from(el("nav").children).forEach((b, j) =>
 		b.setAttribute("aria-pressed", String(i === j)),
@@ -110,13 +116,31 @@ function previewDrawing(parent, source, pages) {
 }
 function renderPart(d, p) {
 	add(d, "div", p.designation, "kicker");
-	add(d, "h2", p.description);
+	add(d, "h2", p.description || "Component " + p.designation);
 	add(d, "span", "Factory electrical reference", "badge");
-	const g = group(d, "Drawing references");
+	const g = group(d, "Manual references");
+	const descriptions = new Map(
+		(wiring.page_catalog ?? []).map((row) => [row.page, row]),
+	);
+	const href = (wiring.source.local_url ?? wiring.source.url).split("#")[0];
 	const bar = add(g, "div", null, "pages");
-	for (const page of p.pages) {
-		const url = (wiring.source.local_url ?? wiring.source.url).split("#")[0];
-		link(bar, "PDF page " + page, url + "#page=" + page);
+	const order = [
+		...new Set([
+			...(p.schematic_pages ?? []),
+			...(p.location_pages ?? []),
+			...p.pages,
+		]),
+	];
+	for (const page of order) {
+		const row = descriptions.get(page);
+		const kind =
+			{
+				schematic: "Schematic",
+				component_location: "Location",
+				reference: "Reference",
+			}[row?.kind] ?? "PDF";
+		const a = link(bar, kind + " · " + page, href + "#page=" + page);
+		if (row?.title) a.title = row.title;
 	}
 	add(g, "p", wiring.source.title, "sub");
 	add(
@@ -125,10 +149,79 @@ function renderPart(d, p) {
 		"The manual covers multiple models and equipment variants. Check the heading on each drawing for applicability.",
 		"sub",
 	);
-	previewDrawing(d, wiring.source, p.pages);
+	previewDrawing(d, wiring.source, order);
 	const f = group(d, "Source file");
 	add(f, "p", wiring.source.page_count + " PDF pages");
 	add(f, "p", "SHA-256 " + wiring.source.sha256, "meta");
+}
+function renderSheet(d, p) {
+	add(d, "div", "PDF page " + p.page, "kicker");
+	add(d, "h2", p.title || "Factory drawing");
+	const href = (wiring.source.local_url ?? wiring.source.url).split("#")[0];
+	link(d, "Open PDF page " + p.page, href + "#page=" + p.page);
+	const matches = parts.filter((c) => c.pages.includes(p.page));
+	if (matches.length) {
+		const g = group(d, "Component callouts on this sheet"),
+			bar = add(g, "div", null, "pages");
+		for (const c of matches) {
+			const btn = add(
+				bar,
+				"button",
+				c.designation + (c.description ? " · " + c.description : ""),
+				"action",
+			);
+			btn.onclick = () => switchView(0, c.designation);
+		}
+	}
+	previewDrawing(d, wiring.source, [p.page]);
+}
+function moduleDrawings(parent, module) {
+	if (
+		wiring?.source?.sha256 !==
+		"71f682c85282e8e802e6f16638134b90b791503978912261d61daf853ecf8b12"
+	)
+		return;
+	const matches = parts.filter((part) =>
+		part.descriptions?.some(
+			(definition) =>
+				definition.pages.includes(40) &&
+				definition.text
+					.toUpperCase()
+					.split(/[^A-Z0-9]+/)
+					.includes(module.code),
+		),
+	);
+	const g = group(parent, "Factory circuit references");
+	if (!matches.length) {
+		add(
+			g,
+			"p",
+			"No matching designation in the V70/XC70 controller legend.",
+			"sub",
+		);
+		return;
+	}
+	const href = (wiring.source.local_url ?? wiring.source.url).split("#")[0];
+	const bar = add(g, "div", null, "pages");
+	for (const part of matches) {
+		const b = add(bar, "button", "Component " + part.designation, "action");
+		b.onclick = () => switchView(0, part.designation);
+	}
+	const schematic = new Set(matches.flatMap((p) => p.schematic_pages));
+	const dedicated = {
+		CEM: 43,
+		REM: 45,
+		DEM: 124,
+		BCM: 125,
+		CCM: 139,
+		TCM: 121,
+	}[module.code];
+	if (dedicated && schematic.has(dedicated))
+		link(bar, "Circuit · " + dedicated, href + "#page=" + dedicated);
+	for (const page of [47, 96])
+		if (schematic.has(page))
+			link(bar, "Data communication · " + page, href + "#page=" + page);
+	link(bar, "Controller legend · 40", href + "#page=40");
 }
 function renderModule(d, m) {
 	add(d, "div", m.code + " / " + m.system, "kicker");
@@ -142,6 +235,7 @@ function renderModule(d, m) {
 			: "Model reference · installed identity unverified",
 		"badge",
 	);
+	moduleDrawings(d, m);
 	add(group(d, "Applicability"), "p", m.qualification);
 	bullets(group(d, "Inputs and readings"), m.reads);
 	bullets(group(d, "Functions controlled by this module"), m.controls);
@@ -162,18 +256,6 @@ function renderModule(d, m) {
 			"https://ldgsvccassets.blob.core.windows.net/pdfs/12b67f5a1e8e699a4eb59335ae8c8f2d8aa7df8e/V70_XC70_owners_manual_MY04_EN_tp6726.pdf#page=54",
 		);
 	}
-	const g = group(d, "Electrical drawings");
-	const term = [m.code, m.name].find((t) =>
-		parts.some((p) =>
-			(p.designation + " " + p.description)
-				.toLowerCase()
-				.includes(t.toLowerCase()),
-		),
-	);
-	if (term) {
-		const b = add(g, "button", "Find matching drawing references", "action");
-		b.onclick = () => switchView(0, term);
-	} else add(g, "p", "No direct name match in the loaded wiring index.", "sub");
 	sourceSection(d, m.source);
 }
 function renderEvidence(d, c) {
@@ -200,6 +282,31 @@ function sessionName(s, i) {
 	return s.data.time
 		? new Date(s.data.time).toLocaleString()
 		: "Snapshot " + (i + 1);
+}
+function compareMonitors(d, earlier, current) {
+	const changed = [];
+	for (const now of current.readiness.responses ?? []) {
+		const old = earlier.readiness.responses.find(
+			(x) => x.source_address === now.source_address,
+		);
+		if (!old?.monitors || !now.monitors) continue;
+		for (const [name, after] of Object.entries(now.monitors)) {
+			const before = old.monitors[name];
+			if (before && before !== after)
+				changed.push([
+					now.source_address,
+					name.replaceAll("_", " "),
+					before,
+					after,
+				]);
+		}
+	}
+	if (changed.length)
+		table(
+			group(d, "Monitor changes since preceding supplied snapshot"),
+			["Source", "Monitor", "Earlier", "Selected"],
+			changed,
+		);
 }
 function renderSession(d, s, i) {
 	const r = s.data;
@@ -272,15 +379,21 @@ function renderSession(d, s, i) {
 				pairs.append(metric(label, convert(parseInt(hex, 16))));
 		}
 	}
+	if (i > 0) compareMonitors(d, sessions[i - 1].data, r);
 	const g = group(d, "Source file");
-	add(g, "p", s.name);
+	link(g, s.name, s.source_uri);
 	add(g, "p", "SHA-256 " + s.sha256, "meta");
 }
 function render() {
 	const q = el("query").value.trim().toLowerCase(),
 		system = el("system").value;
 	let records;
-	if (view === 0) records = parts.map((p) => [p.designation, p.description, p]);
+	if (view === 0)
+		records = parts.map((p) => [
+			p.designation,
+			p.description || "Unnamed drawing callout",
+			p,
+		]);
 	if (view === 1)
 		records = modules
 			.filter((m) => system === "All systems" || system === m.system)
@@ -290,10 +403,15 @@ function render() {
 			...captures.map((c) => [c.module, "Imported Volvo diagnostic trace", c]),
 			...sessions.map((s, i) => ["OBD", sessionName(s, i), s]),
 		];
+	if (view === 3)
+		records = (wiring?.page_catalog ?? [])
+			.filter((p) => p.kind === "schematic" || p.kind === "component_location")
+			.map((p) => [String(p.page), p.title || "Untitled sheet", p]);
 	records = records.filter(([code, label, o]) =>
 		[
 			code,
 			label,
+			...(o.descriptions ?? []).map((r) => r.text),
 			...(o.reads ?? []),
 			...(o.controls ?? []),
 			...(o.dtcs ?? []),
@@ -311,9 +429,12 @@ function render() {
 	el("count").textContent =
 		records.length +
 		" " +
-		["component references", "controller references", "diagnostic records"][
-			view
-		];
+		[
+			"component references",
+			"controller references",
+			"diagnostic records",
+			"drawing sheets",
+		][view];
 	const choose = (i) => {
 		selected = i;
 		Array.from(rows.children).forEach((b, j) =>
@@ -323,6 +444,7 @@ function render() {
 		const o = records[i][2];
 		if (view === 0) renderPart(d, o);
 		else if (view === 1) renderModule(d, o);
+		else if (view === 3) renderSheet(d, o);
 		else if (o.data) renderSession(d, o, sessions.indexOf(o));
 		else {
 			add(d, "div", "Imported diagnostic trace", "kicker");
@@ -352,10 +474,18 @@ function render() {
 		"Electrical designations and drawings come from the selected factory manual.",
 		"Catalog functions describe the module. Installed identity requires diagnostic evidence from the vehicle.",
 		"Saved captures are historical. An emissions reply address alone does not identify a Volvo controller.",
+		"Page numbers follow the PDF viewer. Model and equipment headings on each sheet determine applicability.",
 	][view];
 }
 el("query").oninput = el("system").onchange = () => {
 	selected = 0;
 	render();
 };
-switchView(view);
+switchView(
+	view,
+	"",
+	Math.max(
+		0,
+		modules.findIndex((m) => m.code === "CEM"),
+	),
+);

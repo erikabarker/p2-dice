@@ -1,6 +1,19 @@
 # p2-dice
 
-A macOS command-line tool for Volvo DiCE diagnostics. It can inspect the adapter, capture generic ISO 9141-2 emissions data and, through a separate explicit command, clear emissions codes. The vehicle under study is a 2004 Volvo XC70 on the P2 platform.
+A macOS diagnostic workbench for the 2004 Volvo XC70 on the P2 platform. Browse electrical drawings, inspect controller functions, import supported Volvo D2 diagnostic exchanges, and compare recorded emissions snapshots. The native DiCE connection supports ISO 9141-2 emissions reads and a separate explicit emissions clear.
+
+## Open the electrical workbench
+
+Generate a local HTML file, then open it in a browser. Arguments are optional after the output path. Supply snapshots in chronological order for the readiness comparison. The output must be a new file and includes private diagnostic data and local links when supplied.
+
+```sh
+uv run --locked p2-dice module-console case.html --wiring wiring-index.json --manual manual.pdf --snapshot before.json --snapshot after.json
+open case.html
+```
+
+The controller catalog describes factory-documented inputs and functions. Select a controller to see its qualifications and matched V70/XC70 wiring references. Drawing sheets link back to the indexed components. Only the verified local PDF can be embedded. Component designations also cover other models in the shared manual and do not establish installation on an individual car.
+
+To add a recorded diagnostic exchange, supply `--cem-trace PATH` or `--ecm-trace PATH`. The parsers correlate the request and reply before reporting a CEM hardware part number or manufacturer-specific ECM fault codes. They can also run independently with `import-cem-identification` and `import-ecm-dtcs`. Trace ownership must be established separately. These import operations do not connect to the car. [CEM capture format](docs/cem-identification.md) · [ECM capture format](docs/ecm-dtc-traces.md)
 
 ## Inspect an adapter
 
