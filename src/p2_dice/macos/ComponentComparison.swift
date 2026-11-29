@@ -2,9 +2,9 @@ import Foundation
 
 struct ComponentComparison {
   enum Check: String, CaseIterable, Identifiable {
+    case cold = "Coolant vs. intake air"
     case pedal = "Accelerator pedal response"
     case throttle = "Throttle actuator feedback"
-    case cold = "Cold engine temperature comparison"
 
     var id: Self { self }
     var pids: [String] {

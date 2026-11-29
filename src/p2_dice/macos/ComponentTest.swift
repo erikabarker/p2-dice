@@ -5,7 +5,7 @@ private typealias FieldState<Value> = SwiftUI.State<Value>
 struct ComponentTest: View {
   @ObservedObject var store: CaseStore
   @Environment(\.dismiss) private var dismiss
-  @FieldState private var check = ComponentComparison.Check.pedal
+  @FieldState private var check = ComponentComparison.Check.cold
   @FieldState private var archive: [Recording] = []
   @FieldState private var rest = ""
   @FieldState private var pressed = ""
@@ -33,9 +33,14 @@ struct ComponentTest: View {
       }
       Text("Park, turn the key to II and leave the engine off.")
       if check == .cold {
-        Text("Take one reading after the car has sat overnight. Select the capture and confirm the conditions below.")
+        Text("Capture both temperatures. An overnight rest with the engine off gives a cold-soak comparison.")
         Button("Capture temperatures") { capture(.cold) }.disabled(!canCapture)
       } else {
+        if let report = availability {
+          Text("Latest recorded signals · \(report.time)")
+            .font(.caption).foregroundStyle(.secondary)
+          Text(report.signals).font(.caption).foregroundStyle(.secondary)
+        }
         Text("Capture once with the pedal released, then once while holding it down. Hold each position until its read finishes.")
         HStack {
           Button("Capture released") { capture(.released) }.disabled(!canCapture)
@@ -53,7 +58,7 @@ struct ComponentTest: View {
       if archive.isEmpty {
         Text("No saved parked sensor captures.").foregroundStyle(.secondary)
       } else if check == .cold {
-        recordingPicker("Cold-soak capture", selection: $temperatures)
+        recordingPicker("Temperature capture", selection: $temperatures)
         temperatureResults
       } else {
         recordingPicker("Pedal released", selection: $rest)
@@ -65,12 +70,38 @@ struct ComponentTest: View {
     }
     .padding(20)
     .frame(width: 620, height: 480)
-    .onAppear(perform: loadArchive)
+    .onAppear {
+      loadArchive()
+      temperatures = archive.first(where: { recording in
+        ComponentComparison.temperatures(recording.capture).contains { $0.difference != nil }
+      })?.id ?? ""
+    }
     .onChange(of: store.busy) { _, busy in if !busy { finishCapture() } }
     .onChange(of: temperatures) { _, _ in coldContext = false }
   }
 
   private var canCapture: Bool { store.adapters == 1 && !store.busy }
+
+  private var availability: (time: String, signals: String)? {
+    let reports = (store.data?.sensor_evidence ?? []).map { ($0.time, $0.readings) }
+    let archived = archive.map { ($0.capture.time, $0.capture.readings) }
+    guard let (time, readings) = (reports + archived).first(where: { _, readings in
+      readings.contains { check.pids.contains($0.pid) }
+    }) else { return nil }
+    let signals = check.pids.map { pid in
+      let rows = readings.filter { $0.pid == pid }
+      let status: String
+      if rows.contains(where: { $0.value != nil }) {
+        status = "read"
+      } else if !rows.isEmpty && rows.allSatisfy({ $0.status == "not_advertised" }) {
+        status = "not advertised"
+      } else {
+        status = "no reading"
+      }
+      return "PID \(pid) \(status)"
+    }
+    return (time, signals.joined(separator: " · "))
+  }
 
   private var comparisonScope: String {
     switch check {
