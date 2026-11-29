@@ -4,6 +4,7 @@ import json
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 from p2_dice.capture import decode_engine_capture
@@ -47,6 +48,30 @@ def rfc_version() -> int:
     return 0
 
 
+def read_stored_codes() -> int:
+    from p2_dice._iokit import engine_link
+    from p2_dice.engine import read_stored_codes as read
+
+    try:
+        with engine_link() as link:
+            source, codes = read(link)
+    except (OSError, ValueError) as error:
+        print(f"Stored-code read incomplete: {error}", file=sys.stderr)
+        return 2
+    print(
+        json.dumps(
+            {
+                "time": datetime.now().astimezone().isoformat(),
+                "scope": "first stored emissions-code reply",
+                "source_address": f"0x{source:02X}",
+                "dtcs": codes,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def inventory() -> int:
     from p2_dice._iokit import devices
 
@@ -78,6 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("inventory", help="list DiCE USB descriptors")
     commands.add_parser("rfc-version", help="read the adapter RFC version")
+    commands.add_parser("read-stored-codes", help="read the first stored emissions-code reply")
     capture = commands.add_parser(
         "import-engine-capture", help="decode DTCs from a saved Windows engine-reader log"
     )
@@ -87,6 +113,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "import-engine-capture":
         return import_engine_capture(args.path)
     try:
+        if args.command == "read-stored-codes":
+            return read_stored_codes()
         return rfc_version() if args.command == "rfc-version" else inventory()
     except ImportError:
         print(

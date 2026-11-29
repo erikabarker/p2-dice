@@ -160,3 +160,130 @@ def test_configuration_failure_releases_device_and_stops_before_any_interface_tr
         native.activate_and_exchange(scenario)
     assert native.device_calls() == calls.split()
     assert native.counts() == (0, 0, 0, 0)
+
+
+def test_engine_link_keeps_one_claim_and_releases_on_exit(native: ModuleType) -> None:
+    with native.test_link("success") as link:
+        link.write(bytes.fromhex("b5 02 00 20 00 69"))
+        assert link.read(200) == bytes.fromhex("b5 06 00 24")
+        assert link.read(200) == bytes.fromhex("00 00 02 03 04 72")
+    assert native.counts() == (1, 1, 2, 1)
+    assert native.reference_releases() == 1
+    with pytest.raises(ValueError, match="closed"):
+        link.read(200)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "error", "calls"),
+    [
+        ("occupied", OSError, (1, 0, 0, 0)),
+        ("changed-alt", OSError, (1, 0, 0, 1)),
+        ("link-timeout", TimeoutError, (1, 0, 1, 1)),
+        ("read-error", OSError, (1, 0, 1, 1)),
+        ("link-close-error", OSError, (1, 0, 1, 1)),
+    ],
+)
+def test_engine_link_releases_after_errors(
+    native: ModuleType, scenario: str, error: type[Exception], calls: tuple[int, ...]
+) -> None:
+    with pytest.raises(error), native.test_link(scenario) as link:
+        link.read(50)
+    assert native.counts() == calls
+    assert native.reference_releases() == 1
+
+
+def test_engine_link_does_not_mask_body_exception(native: ModuleType) -> None:
+    with pytest.raises(RuntimeError, match="body"), native.test_link("link-close-error"):
+        raise RuntimeError("body")
+    assert native.counts() == (1, 0, 0, 1)
+    assert native.reference_releases() == 1
+
+
+def test_engine_link_requires_finite_timeout(native: ModuleType) -> None:
+    with native.test_link("success") as link, pytest.raises(ValueError, match="timeout_ms"):
+        link.read(0)
+    assert native.counts() == (1, 0, 0, 1)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        bytes.fromhex("84 00 08 00 00 00 68 6a f1 04"),
+        bytes.fromhex("84 02 08 00 01 00 68 6a f1 03"),
+        bytes.fromhex("34 01 00 80 25 00 00"),
+        bytes.fromhex("86 01 55"),
+        b"\x00\x01",
+    ],
+)
+def test_engine_link_rejects_requests_outside_fixed_read(native: ModuleType, body: bytes) -> None:
+    header = bytes((0xB5, len(body) + 1, 0))
+    frame = header + bytes([(0x69 + sum(header)) % 256]) + body + bytes([(0x69 + sum(body)) % 256])
+    with native.test_link("success") as link, pytest.raises(ValueError, match="stored-code"):
+        link.write(frame)
+    assert native.counts() == (1, 0, 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        (
+            "unconfigured",
+            "get open get count descriptor descriptor set retain iterator restore close release",
+        ),
+        ("already", "get iterator"),
+        ("became-active", "get open get close iterator"),
+    ],
+)
+def test_engine_link_restores_only_its_configuration(
+    native: ModuleType, scenario: str, expected: str
+) -> None:
+    assert native.test_restore(scenario) == expected.split()
+
+
+def test_engine_link_restores_after_failed_interface_discovery(native: ModuleType) -> None:
+    with pytest.raises(OSError, match="Enumerating"):
+        native.test_restore("iterator-error")
+    assert native.device_calls()[-3:] == ["restore", "close", "release"]
+
+
+def test_engine_link_accepts_stored_code_transaction(native: ModuleType) -> None:
+    bodies = [
+        "00",
+        "50",
+        "30 00",
+        "34 12 00 a0 28 00 00",
+        "34 12 04 01 00 00 00",
+        "34 12 02 01 00 00 00",
+        "34 12 01 01 00 00 00",
+        "34 12 1a 00 00 00 00",
+        "32 12",
+        "37 12",
+        "3b 12 01" + " 00" * 24,
+        "86 12 33",
+        "84 12 08 00 00 00 68 6a f1 03",
+        "3c 12 78",
+        "33 12",
+        "31 12",
+        "51",
+    ]
+    with native.test_link("permitted-writes") as link:
+        for text in bodies:
+            body = bytes.fromhex(text)
+            header = bytes((0xB5, len(body) + 1, 0))
+            link.write(
+                header
+                + bytes([(0x69 + sum(header)) % 256])
+                + body
+                + bytes([(0x69 + sum(body)) % 256])
+            )
+    assert native.counts() == (1, len(bodies), 0, 1)
+
+
+def test_engine_link_requires_integer_timeout(native: ModuleType) -> None:
+    class Convertible:
+        def __index__(self) -> int:
+            return 50
+
+    with native.test_link("success") as link, pytest.raises(TypeError, match="integer"):
+        link.read(Convertible())
+    assert native.counts() == (1, 0, 0, 1)
