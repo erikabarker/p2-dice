@@ -1,12 +1,113 @@
 import SwiftUI
 
 struct TripView: View {
-  let data: CaseData?
+  @ObservedObject var store: CaseStore
+  private typealias LocalState<T> = SwiftUI.State<T>
+  @LocalState private var source = ""
+  @AppStorage("TripMetricUnits") private var metric = false
+  private var data: CaseData? { store.data }
+  private func value(_ number: Double?, _ unit: String) -> String {
+    number.map { $0.formatted(.number.precision(.fractionLength(0...2))) + " " + unit } ?? "—"
+  }
+  private var recorder: some View {
+    let live = store.liveTrip
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Trip recorder").font(.headline)
+        Spacer()
+        Picker("Units", selection: $metric) {
+          Text("US").tag(false)
+          Text("Metric").tag(true)
+        }
+        .pickerStyle(.segmented).frame(width: 120)
+      }
+      Picker(
+        "OBD responder",
+        selection: Binding(get: { store.tripActive ? live.source : source }, set: { source = $0 })
+      ) {
+        Text("Select source").tag("")
+        ForEach(store.tripSources, id: \.self) { Text($0).tag($0) }
+      }.disabled(store.tripActive)
+      if let saved = data?.discoveries.reversed().compactMap({ entry in
+        entry.data.sources.first { $0.source_address == (store.tripActive ? live.source : source) }
+      }).first {
+        DisclosureGroup("Archived signal support") {
+          ForEach(saved.signals.keys.sorted(), id: \.self) { key in
+            Text(
+              key + " · "
+                + (saved.signals[key] ?? "unknown").replacingOccurrences(of: "_", with: " "))
+          }
+        }.font(.caption)
+      }
+      HStack {
+        Button("Start while parked") { store.startTrip(source) }
+          .disabled(store.busy || store.adapters != 1 || !store.tripSources.contains(source))
+        Button("Stop and save") { store.stopTrip() }.disabled(
+          !store.tripActive || store.tripStopping)
+      }
+      if store.tripSources.isEmpty {
+        Text("Read a parked emissions snapshot to identify a responder.").font(.caption)
+      }
+      Text(live.source.isEmpty ? live.state : live.source + " · " + live.state).foregroundStyle(
+        .cyan)
+      if let row = live.latest {
+        Text(row.timestamp_utc).font(.system(.caption, design: .monospaced))
+        if store.tripActive {
+          TimelineView(.periodic(from: .now, by: 1)) { clock in
+            if let time = row.timestamp, clock.date.timeIntervalSince(time) > 5 {
+              Text("Last update more than 5 s ago").foregroundStyle(.orange)
+            }
+          }
+        }
+        if row.measured {
+          Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+            GridRow {
+              Text("Road speed")
+              Text(
+                value(row.speed_kph.map { metric ? $0 : $0 / 1.609344 }, metric ? "km/h" : "mph"))
+            }
+            GridRow {
+              Text("Fuel rate")
+              Text(value(row.fuel_rate_lph, "L/h"))
+            }
+            GridRow {
+              Text("Engine speed")
+              Text(value(row.rpm, "rpm"))
+            }
+            GridRow {
+              Text("Airflow")
+              Text(value(row.maf_gps, "g/s"))
+            }
+            GridRow {
+              Text("Calculated load")
+              Text(value(row.load_pct, "%"))
+            }
+          }.monospacedDigit()
+          Text("— means no reading this sample.").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      if live.samples > 0 {
+        Text(
+          "Observed distance · "
+            + value(
+              live.coveredSeconds > 0
+                ? (metric ? live.distanceKm : live.distanceKm / 1.609344) : nil,
+              metric ? "km" : "mi"))
+        Text(
+          "Speed coverage · " + value(live.coveredSeconds, "s")
+            + "   ·   Stopped with engine running · "
+            + value(live.rpmCoverage > 0 ? live.stoppedRunningSeconds : nil, "s")
+        ).font(.caption)
+      }
+    }
+  }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         Text("Trip efficiency").font(.title2.bold())
+        recorder
+        Divider()
         if let data {
           if data.trips.isEmpty && data.fills.isEmpty {
             Label(
@@ -33,6 +134,7 @@ struct TripView: View {
                 if summary.skipped_s > 0 {
                   Text("Excluded gaps  \(summary.skipped_s.formatted()) s")
                 }
+                TripSpeedBands(summary: summary)
                 if summary.recording_incomplete {
                   Text("Recording interrupted").foregroundStyle(.orange)
                 }

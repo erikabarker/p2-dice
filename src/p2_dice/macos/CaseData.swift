@@ -308,6 +308,93 @@ final class CaseStore: ObservableObject {
     default: return "Multiple DiCE adapters · select one by disconnecting the others"
     }
   }
+  @Published var liveTrip = TripLive()
+  @Published var tripActive = false
+  @Published var tripStopping = false
+  private var tripInput: FileHandle?
+
+  var tripSources: [String] {
+    guard let data else { return [] }
+    var sources = Set(data.discoveries.flatMap { $0.data.sources.map(\.source_address) })
+    for entry in data.sessions {
+      for section in [entry.data.stored, entry.data.pending, entry.data.readiness] {
+        for response in section.responses ?? [] where response.status == "replied" {
+          if let address = response.source_address { sources.insert(address) }
+        }
+      }
+    }
+    return sources.sorted()
+  }
+
+  func startTrip(_ source: String) {
+    guard !busy, !tripActive, tripSources.contains(source), diceCount() == 1 else { return }
+    do {
+      let process = Process()
+      let input = Pipe()
+      let output = Pipe()
+      process.executableURL = URL(fileURLWithPath: try resourcePath("python-path"))
+      process.arguments = [
+        "-m", "p2_dice.case_trip", try resourcePath("case-path"), "--source", source,
+      ]
+      process.standardInput = input
+      process.standardOutput = output
+      process.standardError = output
+      try process.run()
+      busy = true
+      tripActive = true
+      tripStopping = false
+      tripInput = input.fileHandleForWriting
+      liveTrip = TripLive(source: source, state: "Starting")
+      events.append("Trip recorder started · " + source)
+      Task {
+        var failure: String?
+        do {
+          for try await line in output.fileHandleForReading.bytes.lines {
+            if let row = try? JSONDecoder().decode(TripSample.self, from: Data(line.utf8)) {
+              liveTrip.receive(row)
+              if row.status == "error" || row.status == "interrupted" {
+                failure = row.message ?? row.status
+              }
+              liveTrip.state =
+                tripStopping
+                ? "Stopping" : row.status == "support" ? "Checking signals" : row.status
+            } else if !line.isEmpty {
+              events.append(String(line.prefix(1000)))
+            }
+          }
+        } catch {
+          failure = error.localizedDescription
+          stopTrip()
+        }
+        await Task.detached { process.waitUntilExit() }.value
+        try? tripInput?.close()
+        tripInput = nil
+        if process.terminationStatus != 0 || failure != nil {
+          liveTrip.state =
+            "Incomplete · " + (failure ?? "exit \(process.terminationStatus); see Activity")
+        } else {
+          liveTrip.state = "Recorder finished"
+        }
+        events.append(liveTrip.state)
+        tripActive = false
+        tripStopping = false
+        busy = false
+        run("native-refresh")
+      }
+    } catch {
+      liveTrip = TripLive(source: source, state: "Could not start · " + error.localizedDescription)
+      events.append(liveTrip.state)
+    }
+  }
+  func stopTrip() {
+    guard tripActive, !tripStopping else { return }
+    tripStopping = true
+    liveTrip.state = "Stopping"
+    // EOF is the recorder’s graceful-stop signal, including when this process exits.
+    try? tripInput?.close()
+    tripInput = nil
+  }
+
   private func resourcePath(_ name: String) throws -> String {
     guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else {
       throw CocoaError(

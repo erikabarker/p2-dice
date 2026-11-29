@@ -147,7 +147,7 @@ struct Workbench: View {
             }
             LampList(rows: lamps, selected: activeLamp?.code, filter: $lampFilter) { lampCode = $0 }
           } else if mode == "Trips" {
-            TripView(data: store.data)
+            TripView(store: store)
           } else {
             TextField("Filter controllers and functions", text: $search).textFieldStyle(
               .roundedBorder
@@ -224,7 +224,10 @@ struct Workbench: View {
       HStack {
         VStack(alignment: .leading) {
           Text(store.connectionLabel).font(.callout.bold())
-          Text("Parked · key II · engine off · Mac awake").font(.caption).foregroundStyle(
+          Text(
+            store.tripActive
+              ? "Trip recording · stop after parking" : "Parked · key II · engine off · Mac awake"
+          ).font(.caption).foregroundStyle(
             .secondary)
         }
         Spacer()
