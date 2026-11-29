@@ -81,7 +81,7 @@ struct Workbench: View {
                 ForEach(["All", "High-speed", "Low-speed"], id: \.self) { Text($0) }
               }.frame(width: 180)
             }.padding(.horizontal).padding(.top, 12)
-            VehiclePlan(selection: $selected, filter: network)
+            VehiclePlan(selection: $selected, captures: store.data?.captures ?? [], filter: network)
             HStack(spacing: 12) {
               Text("← FRONT")
               Text("● High-speed").foregroundStyle(.orange)
@@ -138,6 +138,7 @@ struct Workbench: View {
         Button("Parked signal check…") { probe = true }
       }.disabled(store.busy).padding(10)
     }
+    .background(Color(red: 0.105, green: 0.125, blue: 0.155))
     .preferredColorScheme(.dark).frame(minWidth: 750, minHeight: 510)
     .task { store.reload() }
     .onDisappear { playback?.cancel() }
@@ -255,6 +256,11 @@ struct Workbench: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 3) {
           if store.events.isEmpty && replay.isEmpty {
+            ForEach(store.data?.archivedFaults ?? [], id: \.self) { fault in
+              if logFilter.isEmpty || fault.localizedCaseInsensitiveContains(logFilter) {
+                Label("Archived · " + fault, systemImage: "clock").foregroundStyle(.orange)
+              }
+            }
             Text("\(store.data?.archive.count ?? 0) archived entries available for replay.")
               .foregroundStyle(.secondary)
           }

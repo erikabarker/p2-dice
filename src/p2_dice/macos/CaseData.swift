@@ -80,6 +80,19 @@ struct CaseData: Decodable {
     let name: String
     let data: Body
   }
+  var archivedFaults: [String] {
+    var seen = Set<String>()
+    for session in sessions {
+      for (label, section) in [("stored", session.data.stored), ("pending", session.data.pending)] {
+        for row in section.responses ?? [] where row.status == "replied" {
+          for code in row.dtcs ?? [] {
+            seen.insert("\(code) · \(label) · responder \(row.source_address ?? "unknown")")
+          }
+        }
+      }
+    }
+    return seen.sorted()
+  }
   var archive: [String] {
     var lines: [String] = []
     for session in sessions {

@@ -46,6 +46,7 @@ let pins = [
 
 struct VehiclePlan: View {
   @Binding var selection: String
+  let captures: [CaseData.Capture]
   let filter: String
   let cyan = Color.cyan, gold = Color.orange
   var body: some View {
@@ -108,7 +109,15 @@ struct VehiclePlan: View {
             Button {
               selection = pin.id
             } label: {
-              Text(pin.id).font(.system(size: 12, weight: .bold, design: .monospaced))
+              HStack(spacing: 3) {
+                Text(pin.id)
+                if captures.contains(where: { $0.module == pin.id && !($0.dtcs ?? []).isEmpty }) {
+                  Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.pink)
+                    .accessibilityLabel("Archived fault code")
+                } else if captures.contains(where: { $0.module == pin.id }) {
+                  Image(systemName: "doc.text").accessibilityLabel("Named archive record")
+                }
+              }.font(.system(size: 12, weight: .bold, design: .monospaced))
                 .padding(.horizontal, 7).padding(.vertical, 4)
                 .background(selection == pin.id ? Color.white : Color(white: 0.1), in: Capsule())
                 .foregroundStyle(selection == pin.id ? Color.black : pin.fast ? gold : cyan)
