@@ -47,7 +47,7 @@ struct Workbench: View {
   }
   private var parts: [CaseData.Wiring.Component] {
     (store.data?.wiring?.components ?? []).filter {
-      $0.matches(partFilter)
+      $0.matches(partFilter, dossier: store.data?.component_cases?[$0.id])
         && (componentSystem.isEmpty
           || store.data?.component_cases?[$0.id]?.systems.contains(componentSystem) == true)
     }
@@ -74,6 +74,8 @@ struct Workbench: View {
   @ViewState private var sheet: SheetPage?
   @ViewState private var replay: [String] = []
   @ViewState private var logFilter = ""
+  @ViewState private var symptomEntry = false
+  @ViewState private var symptom = ""
   @ViewState private var playback: Task<Void, Never>?
   @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
@@ -255,6 +257,21 @@ struct Workbench: View {
       }.frame(minWidth: 650, minHeight: 540)
     }
     .sheet(isPresented: $agent) { agentPanel }
+    .sheet(isPresented: $symptomEntry) {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("Report a vehicle symptom").font(.headline)
+        TextField("What happened, and under what conditions?", text: $symptom, axis: .vertical)
+          .textFieldStyle(.roundedBorder).lineLimit(2...5)
+        HStack {
+          Button("Cancel", role: .cancel) { symptomEntry = false }
+          Spacer()
+          Button("Save vehicle report") {
+            store.run("native-symptom", [symptom.trimmingCharacters(in: .whitespacesAndNewlines)])
+            symptomEntry = false
+          }.disabled(store.busy || symptom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }.padding(20).frame(width: 420)
+    }
   }
   private var inspector: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -325,6 +342,10 @@ struct Workbench: View {
         TextField("Filter activity", text: $logFilter).textFieldStyle(.roundedBorder).frame(
           maxWidth: 140)
         Spacer()
+        Button("Add symptom…") {
+          symptom = ""
+          symptomEntry = true
+        }.disabled(store.busy)
         Button(playback == nil ? "Replay archive" : "Stop replay") {
           if let playback {
             playback.cancel()
@@ -349,6 +370,12 @@ struct Workbench: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 3) {
+          ForEach(Array((store.data?.case_observations ?? []).enumerated()), id: \.offset) {
+            _, observation in
+            if logFilter.isEmpty || observation.localizedCaseInsensitiveContains(logFilter) {
+              Text("Reported · Vehicle · " + observation)
+            }
+          }
           if store.events.isEmpty && replay.isEmpty {
             ForEach(store.data?.archivedFaults ?? [], id: \.self) { fault in
               if logFilter.isEmpty || fault.localizedCaseInsensitiveContains(logFilter) {

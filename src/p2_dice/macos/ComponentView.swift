@@ -10,7 +10,7 @@ struct ComponentList: View {
   var body: some View {
     VStack(alignment: .leading) {
       Text("Factory components").font(.title2.bold())
-      TextField("Find designation or factory description", text: $query).textFieldStyle(
+      TextField("Find a component, system, or designation", text: $query).textFieldStyle(
         .roundedBorder)
       if !systems.isEmpty {
         Picker("System", selection: $system) {
@@ -18,7 +18,7 @@ struct ComponentList: View {
           ForEach(systems, id: \.self) { Text($0).tag($0) }
         }
       }
-      Text("\(parts.count) indexed designations").font(.caption).foregroundStyle(.secondary)
+      Text("\(parts.count) factory references").font(.caption).foregroundStyle(.secondary)
       List(parts) { part in
         Button {
           select(part.id)

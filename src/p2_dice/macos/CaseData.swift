@@ -23,6 +23,7 @@ struct Module: Decodable, Identifiable {
 struct CaseData: Decodable {
   struct LampWarning: Decodable { let category, label, imported_at: String }
   let lamp_warnings: [LampWarning]?
+  let case_observations: [String]?
   let component_cases: [String: ComponentCase]?
   struct ComponentCase: Decodable {
     let part_number: String?
@@ -79,11 +80,40 @@ struct CaseData: Decodable {
       let designation, description: String
       let descriptions: [Description]?
       let pages: [Int]
-      func matches(_ query: String) -> Bool {
-        query.isEmpty
-          || ([designation, description] + (descriptions ?? []).map(\.text))
-            .contains { $0.localizedCaseInsensitiveContains(query) }
+      func matches(_ query: String, dossier: ComponentCase? = nil) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if query.isEmpty { return true }
+        let names =
+          ([designation, description] + (descriptions ?? []).map(\.text)
+          + (dossier?.systems ?? []) + (dossier?.controllers ?? [])).map { $0.lowercased() }
+        if names.contains(where: { $0.contains(query) }) { return true }
+        if query.contains("/") { return false }
+        let terms = query.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+          .map(String.init).filter { !Self.qualifiers.contains($0) }
+        return !terms.isEmpty
+          && terms.allSatisfy { term in
+            let equivalents = Self.vocabulary[term] ?? [term]
+            return equivalents.contains { word in
+              names.contains { name in
+                (" "
+                  + name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(
+                    separator: " ") + " ").contains(" " + word + " ")
+              }
+            }
+          }
       }
+      private static let qualifiers: Set<String> = [
+        "the", "my", "a", "an", "is", "it", "works", "working", "intermittent", "intermittently",
+        "cuts", "out", "sometimes", "stopped", "stops", "does", "not", "work",
+      ]
+      private static let vocabulary = [
+        "awd": ["awd", "all wheel drive", "differential"],
+        "blower": ["blower", "passenger compartment fan"],
+        "cabin": ["cabin", "passenger compartment"],
+        "hvac": ["hvac", "climate"],
+        "headlight": ["headlight", "headlamp"],
+        "hood": ["hood", "bonnet"],
+      ]
     }
     struct Page: Decodable, Identifiable {
       var id: Int { page }
