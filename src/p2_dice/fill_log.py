@@ -10,11 +10,14 @@ def fill_intervals(path: Path) -> list[dict[str, float]]:
     start = previous = None
     gallons = 0.0
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        rows = csv.DictReader(stream)
+        rows = csv.DictReader(stream, strict=True)
         columns = {"odometer_mi", "us_gallons", "fill"}
-        if not columns.issubset(rows.fieldnames or ()):
+        names = rows.fieldnames or []
+        if not columns.issubset(names) or len(names) != len(set(names)):
             raise ValueError("Fuel log requires odometer_mi, us_gallons and fill")
         for row in rows:
+            if None in row or None in row.values():
+                raise ValueError(f"Fuel log line {rows.line_num}: wrong number of fields")
             try:
                 miles = float(row["odometer_mi"])
                 amount = float(row["us_gallons"])

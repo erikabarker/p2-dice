@@ -217,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     else import_cem_identification
                 )
                 print(json.dumps(importer(args.path), indent=2))
-        except (OSError, ValueError, RecursionError) as error:
+        except (OSError, ValueError, csv.Error, RecursionError) as error:
             print(f"{args.command}: {error}", file=sys.stderr)
             return 2
         return 0

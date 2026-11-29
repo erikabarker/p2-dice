@@ -11,7 +11,9 @@ uv run --locked p2-dice module-console case.html --wiring wiring-index.json --ma
 open case.html
 ```
 
-Open **Repair findings** to follow a reported P0456 across stored codes, pending codes and the EVAP monitor. Each row uses the same reporting address. Missing replies stay unknown. The result includes the next discriminating check and a link to Volvo’s monitor description.
+The workbench opens on the factory vehicle network. Select a controller to inspect its readings, functions and captured replies. **Trip efficiency** compares recorded driving and fuel receipts. Supply one `--trip drive.csv` for each trip. Use `--fills receipts.csv` for an independent full-to-full mileage calculation. Receipt columns are `odometer_mi,us_gallons,fill`. Enter all purchases in increasing odometer order. Use `full` for a full tank, `partial` for a partial fill, and `restart` for the first full tank after missing receipts. Opening and trailing partial intervals stay out of the result.
+
+**Repair findings** follows a reported P0456 across stored codes, pending codes and EVAP readiness at the same reporting address.
 
 The controller catalog describes factory-documented inputs and functions. Select a controller to see its qualifications and matched V70/XC70 wiring references. Drawing sheets link back to the indexed components. Only the verified local PDF can be embedded. Component designations also cover other models in the shared manual and do not establish installation on an individual car.
 

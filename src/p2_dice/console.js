@@ -157,12 +157,13 @@ function renderTrips() {
 	if (data.trips.length) {
 		const format = (value, digits) =>
 			Number.isFinite(value) ? value.toFixed(digits) : "Unavailable";
-		table(tripSection, ["Log", "Recorded mi", "ECU fuel (L)", "US MPG", "Idle min", "Skipped s"],
+		table(tripSection, ["Log", "Recorded mi", "Observed fuel (L)", "Fuel coverage¹", "US MPG", "Stopped min", "Skipped s"],
 			data.trips.map(({name, summary: s}) => [
 				name, format(s.distance_km == null ? null : s.distance_km / 1.609344, 2),
-				format(s.fuel_l, 3), format(s.us_mpg, 1),
+				format(s.fuel_l, 3), format(100 * s.fuel_covered_s / (s.covered_s + s.skipped_s), 0) + "%", format(s.us_mpg, 1),
 				format(s.idle_s == null ? null : s.idle_s / 60, 1), format(s.skipped_s, 1),
 			]));
+		add(tripSection, "p", "¹ Share of logged time with paired speed and fuel data. Incomplete recordings have no trip MPG.", "sub");
 	} else add(tripSection, "p", "No driving logs in this archive. Add a telemetry CSV with --trip.");
 	const receipts = group(panel, "Fuel receipts");
 	if (data.fills.length) {
