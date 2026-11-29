@@ -174,7 +174,10 @@ def _engine_session(link: _BulkLink) -> Iterator[tuple[_Session, int]]:
             if primary is None:
                 raise OSError(details)
             if isinstance(primary, (ValueError, OSError)):
-                raise type(primary)(f"{primary}. {details}") from primary
+                combined = type(primary)(f"{primary}. {details}")
+                for note in getattr(primary, "__notes__", []):
+                    combined.add_note(note)
+                raise combined from primary
             primary.add_note(details)
 
 

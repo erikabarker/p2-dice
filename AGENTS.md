@@ -26,3 +26,8 @@ editing agent on a separate branch/worktree and retain independent verification.
 The private playbook library is optional for other contributors; the commands and
 project rules above remain the public development contract. Never copy private
 playbooks, vehicle records or captures into this repository.
+
+
+## Before expanding the workbench
+
+Choose one owner question and check whether the current app can already answer it. Trace the shortest path from a reported symptom to a discriminating observation, the supporting factory reference and the next repair decision. Challenge the approach against a different vehicle system before adding a specialized view. Keep reference coverage, component presence, successful live reads and observed outcomes distinct. If the missing evidence is a parked measurement, record that dependency and stop expanding the catalog.

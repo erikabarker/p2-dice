@@ -1,0 +1,87 @@
+[
+  {
+    "code": "halogen-low",
+    "name": "Halogen low-beam bulb",
+    "fitment": "For a headlamp marked H7, 55 W. Optional Bi-Xenon uses a different lamp. Check the fitted headlamp label.",
+    "search": "SYLVANIA H7 Basic 55 W",
+    "applies_to": [
+      "LOW_BEAM_L",
+      "LOW_BEAM_R"
+    ],
+    "offers": [
+      {
+        "retailer": "Walmart",
+        "product": "Sylvania H7 Basic",
+        "pack": 1,
+        "usd": 11.75,
+        "url": "https://www.walmart.com/ip/5098449334",
+        "checked": "2026-11-28 · saved listing"
+      },
+      {
+        "retailer": "AutoZone",
+        "product": "Sylvania H7 Basic",
+        "pack": 1,
+        "usd": 19.99,
+        "url": "https://www.autozone.com/p/sylvania-basic-cornering-light-bulb-h7/197158",
+        "checked": "2026-11-28 · saved listing"
+      }
+    ]
+  },
+  {
+    "code": "stop-reverse",
+    "name": "Outer stop and reverse bulb",
+    "fitment": "For the clear, single-filament 12 V 21 W BA15s socket. Compare the removed lamp. The center stop strip is a separate LED assembly.",
+    "search": "Sylvania 7506LL 12V 21W BA15s",
+    "applies_to": [
+      "STOP_L",
+      "STOP_R",
+      "REVERSE_L",
+      "REVERSE_R"
+    ],
+    "offers": [
+      {
+        "retailer": "Walmart",
+        "product": "Sylvania 7506 Long Life",
+        "pack": 2,
+        "usd": 7.25,
+        "url": "https://www.walmart.com/ip/5125556642",
+        "checked": "2026-11-28 · saved listing"
+      },
+      {
+        "retailer": "Sylvania",
+        "product": "Sylvania 7506 Long Life",
+        "pack": 2,
+        "usd": 9.99,
+        "url": "https://www.sylvania-automotive.com/automotive-bulbs/by-category/exterior-bulbs/7506LL.BP2.html",
+        "checked": "2026-11-28 · saved listing"
+      }
+    ]
+  },
+  {
+    "code": "engine-air",
+    "name": "Engine air filter",
+    "fitment": "2004 XC70 2.5T with the standard 9454647 airbox. Match the fitted filter or airbox number if it has been changed.",
+    "search": "Volvo 9454647 engine air filter",
+    "applies_to": [
+      "ECM"
+    ],
+    "offers": [
+      {
+        "retailer": "FCP Euro",
+        "product": "MANN C 30 189",
+        "pack": 1,
+        "usd": 20.56,
+        "url": "https://www.fcpeuro.com/products/volvo-air-filter-v70-s80-s60-xc70",
+        "checked": "2026-11-28 · saved listing"
+      },
+      {
+        "retailer": "Voluparts",
+        "product": "MAHLE LX 700",
+        "pack": 1,
+        "usd": 20.89,
+        "url": "https://store.voluparts.com/01-07-volvo-xc70-air-filter-oem/",
+        "checked": "2026-11-28 · saved listing"
+      }
+    ]
+  }
+]

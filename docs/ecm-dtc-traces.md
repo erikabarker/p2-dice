@@ -1,0 +1,13 @@
+# Importing a petrol ECM DTC read
+
+The importer reads a saved high-speed CAN exchange for the Volvo petrol engine controller at address 7A. It returns manufacturer-specific codes in wire order, labeled with the ECM prefix. Its SHA-256 identifies the imported excerpt. Vehicle identity and capture date belong in the capture record. An empty file, missing response, unrecognized empty-list marker or incomplete fragment sequence cannot establish that an ECU has zero faults.
+
+Use one extended-CAN-ID transaction excerpt, up to 64 KiB. The importer reads the original two-line `ID = …x` / `Data = …` notation, the one-line `-> E id = … len = 8 data =…` and `<- E …` notation, or the `CAN_HS` text notation described in [CEM identification](cem-identification.md). Supply one consistent format throughout. In the two-line form the diagnostic request identifier establishes direction. Include the tester's AE 11 request and the matching EE 11 reply. The importer does not transmit.
+
+## Evidence
+
+In 2010, andreas 80 posted a petrol ECM request and its two-code response. The author's project vehicle was described as a V70n-00 at the start of the thread. An adjacent post relays rkam's 250 kbit/s ME7 trace with a multi-frame reply and its decoded words. Both examples use the same extended CAN identifiers and module, service and selector. Coverage is limited to that observed ME7 diagnostic profile. The trace establishes neither the engine fitted to a particular 2004 XC70 nor the meaning or current/stored status of each code. No DTC description database accompanies this importer. [Original two-code trace and multi-frame example](https://www.jagrullar.se/forum/viewtopic.php?t=48773&start=40#p396615) · [Vehicle context](https://www.jagrullar.se/forum/viewtopic.php?t=48773#p356343)
+
+Volvo's Technical Journal 20402 specifies a 250 kbit/s high-speed bus for P2 through model year 2004 and documents the CEM isolation relay at the diagnostic connector. The journal's Error Frame Finder indicates network errors. It does not export this diagnostic transcript. The documented factory route for D2 control-module diagnostics uses VIDA with DiCE. A model-matched capture of normal connection setup and a particular read operation is still needed to verify that sequence on the target XC70. [Volvo Technical Journal 20402](https://static.nhtsa.gov/odi/tsbs/2017/MC-10167887-9999.pdf) · [Volvo vehicle communication tools](https://vidaresources.volvocars.biz/help-wbt/en/84bd9b036de4d0cbc0a801cc13408738.htm)
+
+Only wire-format facts are used. The GPL-2.0-only implementation and synthetic test data are independently written. The forum posts are cited as sources, with no assumed license to redistribute their prose or log files.

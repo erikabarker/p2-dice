@@ -11,9 +11,17 @@ dependencies = []
 [project.scripts]
 p2-dice = "p2_dice.cli:main"
 
+[project.optional-dependencies]
+wiring = [
+    "pypdf>=7.2.0",
+]
+
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+p2_dice = ["console.html", "console.css", "console.js", "console-map.js", "xc70-plan.webp", "parts.json", "macos/*.swift"]
 
 [dependency-groups]
 dev = [

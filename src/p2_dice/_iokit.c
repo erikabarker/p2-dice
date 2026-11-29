@@ -444,7 +444,7 @@ static PyObject *rfc_version_reply(PyObject *self, PyObject *args) {
     return reply;
 }
 
-typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS } EngineOperation;
+typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS, TRIP_READ } EngineOperation;
 
 typedef struct {
     PyObject_HEAD
@@ -536,6 +536,17 @@ static bool obd_request(EngineLink *link, const UInt8 *body, Py_ssize_t length) 
         return length == 10 && service == 3 && tag == 0;
     if (link->operation == CLEAR_EMISSIONS)
         return length == 10 && service == 4 && tag == 0 && !link->clear_attempted;
+    if (link->operation == TRIP_READ) {
+        if (length != 11 || service != 1)
+            return false;
+        switch (body[10]) {
+            case 0x00: case 0x20: case 0x40:
+            case 0x03: case 0x05: case 0x06: case 0x07:
+            case 0x04: case 0x0c: case 0x0d: case 0x10: case 0x5e:
+                return true;
+        }
+        return false;
+    }
     if (tag > 257)
         return false;
     switch (service) {
@@ -603,7 +614,8 @@ static PyObject *link_write(EngineLink *self, PyObject *frame) {
     if (!engine_request(self, (const UInt8 *)data, size))
         return PyErr_Format(PyExc_ValueError, "Unexpected frame for %s",
                             self->operation == STORED_READ ? "stored-code read" :
-                            self->operation == PRECLEAR_READ ? "pre-clear capture" : "emissions clear");
+                            self->operation == PRECLEAR_READ ? "pre-clear capture" :
+                            self->operation == TRIP_READ ? "trip recording" : "emissions clear");
     // An unsuccessful USB completion can still mean the ECU received the request.
     if (self->operation == CLEAR_EMISSIONS && (UInt8)data[4] == 0x84)
         self->clear_attempted = true;
@@ -673,11 +685,16 @@ static PyObject *preclear_link(PyObject *self, PyObject *args) {
     return open_engine_link(PRECLEAR_READ);
 }
 
+static PyObject *trip_link(PyObject *self, PyObject *args) {
+    return open_engine_link(TRIP_READ);
+}
+
 static PyObject *clear_emissions_link(PyObject *self, PyObject *args) {
     return open_engine_link(CLEAR_EMISSIONS);
 }
 
 static PyMethodDef methods[] = {
+    {"trip_link", trip_link, METH_NOARGS, "Claim a DiCE interface for fixed Mode 01 trip readings."},
     {"preclear_link", preclear_link, METH_NOARGS, "Claim a DiCE interface for pre-clear readings."},
     {"clear_emissions_link", clear_emissions_link, METH_NOARGS, "Claim a DiCE interface for one emissions clear."},
     {"engine_link", engine_link, METH_NOARGS, "Claim one DiCE interface for engine diagnostics."},

@@ -1,4 +1,5 @@
 import argparse
+import csv
 import hashlib
 import json
 import sys
@@ -152,10 +153,80 @@ def main(argv: Sequence[str] | None = None) -> int:
         "import-engine-capture", help="decode DTCs from a saved Windows engine-reader log"
     )
     capture.add_argument("path", type=Path)
+    trip = commands.add_parser(
+        "trip-efficiency", help="integrate measured speed and fuel rate from CSV"
+    )
+    trip.add_argument("path", type=Path)
+    trip.add_argument(
+        "--max-gap-s", type=float, default=5, help="exclude longer intervals (default 5 s)"
+    )
+    dashboard = commands.add_parser("module-console", help="build an offline electrical workbench")
+    dashboard.add_argument("output", type=Path, help="new local HTML file")
+    dashboard.add_argument("--snapshot", type=Path, action="append", default=[])
+    dashboard.add_argument(
+        "--trip", type=Path, action="append", default=[], help="driving telemetry CSV"
+    )
+    dashboard.add_argument("--fills", type=Path, help="odometer and fuel receipts CSV")
+    dashboard.add_argument("--wiring", type=Path, help="factory component index JSON")
+    dashboard.add_argument("--manual", type=Path, help="matching local wiring PDF")
+    dashboard.add_argument("--cem-trace", type=Path, help="saved CEM identification exchange")
+    dashboard.add_argument("--ecm-trace", type=Path, help="saved Volvo ECM fault-code exchange")
+    dashboard.add_argument(
+        "--d2-scan", type=Path, action="append", help="recorded mixed Volvo readout excerpt"
+    )
+    dashboard.add_argument("--discovery", type=Path, help="saved OBD capability report")
+    for name in ("import-cem-identification", "import-ecm-dtcs"):
+        commands.add_parser(name, help="decode a saved Volvo diagnostic trace").add_argument(
+            "path", type=Path
+        )
     args = parser.parse_args(argv)
 
+    if args.command == "trip-efficiency":
+        from p2_dice.trip import trip_efficiency
+
+        try:
+            print(json.dumps(trip_efficiency(args.path, args.max_gap_s), indent=2))
+        except (OSError, ValueError, csv.Error) as error:
+            print(f"trip-efficiency: {error}", file=sys.stderr)
+            return 2
+        return 0
     if args.command == "import-engine-capture":
         return import_engine_capture(args.path)
+    if args.command in ("module-console", "import-cem-identification", "import-ecm-dtcs"):
+        from p2_dice.cem import import_cem_identification
+        from p2_dice.console import build_console
+        from p2_dice.ecm import import_ecm_dtcs
+
+        try:
+            if args.command == "module-console":
+                records = []
+                if args.cem_trace:
+                    records.append(import_cem_identification(args.cem_trace))
+                if args.ecm_trace:
+                    records.append(import_ecm_dtcs(args.ecm_trace))
+                build_console(
+                    args.output,
+                    args.snapshot,
+                    args.wiring,
+                    args.manual,
+                    records,
+                    args.trip,
+                    args.fills,
+                    args.discovery,
+                    args.d2_scan,
+                )
+                print(args.output.resolve())
+            else:
+                importer = (
+                    import_ecm_dtcs
+                    if args.command == "import-ecm-dtcs"
+                    else import_cem_identification
+                )
+                print(json.dumps(importer(args.path), indent=2))
+        except (OSError, ValueError, csv.Error, RecursionError) as error:
+            print(f"{args.command}: {error}", file=sys.stderr)
+            return 2
+        return 0
     try:
         if args.command == "emissions-snapshot":
             return emissions_snapshot()

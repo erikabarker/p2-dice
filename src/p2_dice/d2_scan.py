@@ -1,0 +1,146 @@
+"""Correlate captured D2 reads by module and request order on a single CAN bus."""
+
+import hashlib
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TypedDict
+
+from p2_dice.cem import CEM_IDENTIFICATION_REQUEST, decode_cem_identification
+from p2_dice.d2_trace import read_excerpt, records
+from p2_dice.ecm import ECM_DTCS_REQUEST, decode_ecm_dtcs
+
+type Frame = tuple[bool, int, bytes]
+
+
+@dataclass(frozen=True)
+class _Operation:
+    name: str
+    request: bytes
+    reply_id: int
+    positive: bytes
+    decode: Callable[[Iterable[Frame], str], dict[str, object]]
+
+
+_CEM = _Operation(
+    "cem_identification",
+    CEM_IDENTIFICATION_REQUEST,
+    0x01000003,
+    b"\x50\xf9\xf0",
+    decode_cem_identification,
+)
+_ECM = _Operation("ecm_dtcs", ECM_DTCS_REQUEST, 0x00800021, b"\x7a\xee\x11", decode_ecm_dtcs)
+_BY_TARGET = {op.request[1]: op for op in (_CEM, _ECM)}
+_BY_REPLY = {op.reply_id: op for op in (_CEM, _ECM)}
+
+
+@dataclass
+class _Transaction:
+    operation: _Operation
+    report: dict[str, object]
+    repeated: bool
+    replies: list[tuple[int, Frame]] = field(default_factory=list)
+
+    def finish(self, digest: str) -> bool:
+        """Return whether this request can be retired without a late-reply ambiguity."""
+        if not self.replies:
+            return False
+        self.report["reply_records"] = [number for number, _ in self.replies]
+        if self.repeated:
+            self.report["status"] = "ambiguous"
+            return False
+        frames = [(True, 0x000FFFFE, self.operation.request), *(frame for _, frame in self.replies)]
+        try:
+            result = self.operation.decode(frames, digest)
+        except ValueError as error:
+            self.report.update(status="invalid_reply", error=str(error))
+            if len(self.replies) == 1:
+                _, (_, _, data) = self.replies[0]
+                if data[1:4] == bytes((self.operation.request[1], 0x7F, self.operation.request[2])):
+                    return data[0] & 0xC0 == 0xC0 and (data[0] & 7) >= 4 and data[4] != 0x78
+                # The complete single-frame ECM response can contain an unknown DTC word.
+                return self.operation is _ECM and data[0] in (0xCD, 0xCF)
+            return False
+        self.report.update(status="replied", result=result)
+        return True
+
+
+class ScanReport(TypedDict):
+    protocol: str
+    evidence: str
+    trace_sha256: str
+    record_count: int
+    transactions: list[dict[str, object]]
+
+
+def import_d2_scan(path: Path) -> ScanReport:
+    """Import an ordered trace and report each diagnostic request once."""
+    raw = read_excerpt(path)
+    digest = hashlib.sha256(raw).hexdigest()
+    transactions: list[dict[str, object]] = []
+    active: dict[int, _Transaction] = {}
+    unresolved: set[int] = set()
+    open_streams: dict[int, int] = {}
+    unsupported_same_service: set[int] = set()
+    number = 0
+    for number, frame in enumerate(records(raw), 1):
+        sending, identifier, data = frame
+        if sending:
+            if identifier != 0x000FFFFE:
+                continue
+            target = data[1]
+            previous = active.pop(target, None)
+            if previous is not None and not previous.finish(digest):
+                unresolved.add(target)
+            op = _BY_TARGET.get(target)
+            item: dict[str, object] = {
+                "request_record": number,
+                "operation": None,
+                "status": "unsupported",
+                "reply_records": [],
+            }
+            transactions.append(item)
+            if op is not None and data == op.request:
+                item.update(operation=op.name, status="unanswered")
+                active[target] = _Transaction(op, item, target in unresolved)
+            elif op is not None and data[2] == op.request[2]:
+                # Unsupported reads have no validated completion in this importer.
+                unsupported_same_service.add(target)
+                if data[3] == op.request[3]:
+                    unresolved.add(target)
+        else:
+            op = _BY_REPLY.get(identifier)
+            if op is None:
+                continue
+            kind = data[0] & 0xC0
+            open_before = open_streams.get(identifier, 0)
+            if kind == 0x80:
+                open_streams[identifier] = open_before + 1
+            elif kind == 0x40 and open_before:
+                open_streams[identifier] = open_before - 1
+            transaction = active.get(op.request[1])
+            if transaction is None:
+                continue
+            opener = bool(kind & 0x80)
+            negative = opener and data[1:4] == bytes((op.request[1], 0x7F, op.request[2]))
+            if negative and op.request[1] in unsupported_same_service:
+                # Negatives echo the service but omit the selector.
+                transaction.repeated = True
+            matches = negative or (opener and data[1:4] == op.positive)
+            # A completed last frame ends this stream. Unrelated later traffic is not its reply.
+            last_data = transaction.replies[-1][1][2] if transaction.replies else b""
+            continuing = bool(last_data) and not last_data[0] & 0x40
+            if kind == 0x80 and open_before and (matches or continuing):
+                # Continuations carry no selector and now have two possible origins.
+                transaction.repeated = True
+            if matches or continuing:
+                transaction.replies.append((number, frame))
+    for transaction in active.values():
+        transaction.finish(digest)
+    return {
+        "protocol": "volvo_d2",
+        "evidence": "imported_trace",
+        "trace_sha256": digest,
+        "record_count": number,
+        "transactions": transactions,
+    }

@@ -141,7 +141,8 @@ static PyObject *test_link(PyObject *self, PyObject *args) {
     if (!PyArg_ParseTuple(args, "s|s", &scenario, &operation))
         return NULL;
     EngineOperation kind = strcmp(operation, "preclear") == 0 ? PRECLEAR_READ :
-                           strcmp(operation, "clear") == 0 ? CLEAR_EMISSIONS : STORED_READ;
+                           strcmp(operation, "clear") == 0 ? CLEAR_EMISSIONS :
+                           strcmp(operation, "trip") == 0 ? TRIP_READ : STORED_READ;
     opens = closes = reads = writes = interface_releases = 0;
     return engine_link_from_interface(&interface, kind);
 }

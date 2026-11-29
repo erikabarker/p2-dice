@@ -1,0 +1,169 @@
+import csv
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _measurement(text: str, line: int) -> float | None:
+    if not text.strip():
+        return None
+    try:
+        value = float(text)
+    except ValueError as error:
+        raise ValueError(f"line {line}: expected numeric measurement") from error
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"line {line}: invalid measurement")
+    return value
+
+
+@dataclass
+class _SpeedBand:
+    seconds: float = 0
+    distance_km: float = 0
+    fuel_l: float = 0
+    fuel_seconds: float = 0
+    load_seconds: float = 0
+    load_sum: float = 0
+
+    def report(self, mph: int) -> dict[str, float | None]:
+        return {
+            "lower_mph": mph,
+            "seconds": self.seconds,
+            "distance_km": self.distance_km,
+            "us_gal_per_100_mi": 100 * self.fuel_l / self.distance_km * 1.609344 / 3.785411784
+            if self.seconds == self.fuel_seconds
+            else None,
+            "mean_load_pct": self.load_sum / self.load_seconds if self.load_seconds else None,
+            "load_seconds": self.load_seconds,
+        }
+
+
+def trip_efficiency(
+    path: Path, max_gap_s: float = 5, *, allow_incomplete: bool = False
+) -> dict[str, object]:
+    if not math.isfinite(max_gap_s) or max_gap_s <= 0:
+        raise ValueError("max gap must be finite and positive")
+    capture_incomplete = path.name.endswith(".csv.partial")
+    previous: tuple[float, float | None, float | None] | None = None
+    previous_load: float | None = None
+    bands: dict[int, _SpeedBand] = {}
+    distance = fuel = covered = fuel_covered = idle = idle_fuel = skipped = 0.0
+    idle_fuel_complete = True
+    support_seen = False
+    terminal = False
+    gaps = samples = 0
+    source = ""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        lines = (line for line in stream if not capture_incomplete or line.endswith("\n"))
+        reader = csv.DictReader(lines, strict=True)
+        names = reader.fieldnames or []
+        required = {"elapsed_s", "speed_kph", "fuel_rate_lph"}
+        if (names or not capture_incomplete) and (
+            len(names) != len(set(names)) or not required.issubset(names)
+        ):
+            raise ValueError("expected unique columns including elapsed_s,speed_kph,fuel_rate_lph")
+        for row in reader:
+            if None in row or None in row.values():
+                raise ValueError(f"line {reader.line_num}: wrong number of fields")
+            if terminal:
+                raise ValueError("rows after terminal recording status")
+            status = row.get("status", "")
+            if "status" in names and status not in {
+                "ok",
+                "partial",
+                "error",
+                "interrupted",
+                "support",
+            }:
+                raise ValueError(f"line {reader.line_num}: unsupported status")
+            terminal = status in {"error", "interrupted"}
+            timestamp = _measurement(row["elapsed_s"], reader.line_num)
+            speed = _measurement(row["speed_kph"], reader.line_num)
+            rate = _measurement(row["fuel_rate_lph"], reader.line_num)
+            load = _measurement(row.get("load_pct", ""), reader.line_num)
+            if load is not None and load > 100:
+                raise ValueError(f"line {reader.line_num}: engine load exceeds 100 percent")
+            if terminal and (speed is not None or rate is not None):
+                raise ValueError("terminal recording row contains measurements")
+            if terminal and timestamp is None:
+                continue
+            if timestamp is None or (status == "ok" and (speed is None or rate is None)):
+                raise ValueError(f"line {reader.line_num}: missing expected measurement")
+            address = row.get("source_address", "").strip()
+            if address:
+                if source and address != source:
+                    raise ValueError("multiple source addresses in recording")
+                source = address
+            if status == "support":
+                if support_seen or previous is not None or speed is not None or rate is not None:
+                    raise ValueError("expected one initial support row without measurements")
+                support_seen = True
+                continue
+            if previous is not None:
+                start, start_speed, start_rate = previous
+                dt = timestamp - start
+                if dt <= 0:
+                    raise ValueError(f"line {reader.line_num}: timestamps must increase")
+                beyond_gap = dt - max_gap_s > max(math.ulp(start), math.ulp(timestamp))
+                if beyond_gap or start_speed is None or speed is None:
+                    skipped += dt
+                    gaps += 1
+                else:
+                    covered += dt
+                    hours = dt / 3600
+                    distance += (speed / 2 + start_speed / 2) * hours
+                    stopped = speed == start_speed == 0
+                    if stopped:
+                        idle += dt
+                    if rate is not None and start_rate is not None:
+                        fuel_covered += dt
+                        liters = (rate / 2 + start_rate / 2) * hours
+                        fuel += liters
+                        if stopped:
+                            idle_fuel += liters
+                    elif stopped:
+                        idle_fuel_complete = False
+                    # Crossing a boundary gives no measured time within either speed range.
+                    for lower in range(50, 75, 5):
+                        lo, hi = lower * 1.609344, (lower + 5) * 1.609344
+                        if lo <= start_speed < hi and lo <= speed < hi:
+                            band = bands.setdefault(lower, _SpeedBand())
+                            band.seconds += dt
+                            band.distance_km += (speed + start_speed) / 2 * hours
+                            if start_rate is not None and rate is not None:
+                                band.fuel_l += (start_rate / 2 + rate / 2) * hours
+                                band.fuel_seconds += dt
+                            if previous_load is not None and load is not None:
+                                band.load_sum += (previous_load + load) / 2 * dt
+                                band.load_seconds += dt
+                            break
+            previous = timestamp, speed, rate
+            previous_load = load
+            samples += int(not terminal)
+    if not covered and not allow_incomplete:
+        raise ValueError("need two speed readings within the maximum gap")
+    complete = (
+        bool(covered)
+        and not gaps
+        and not terminal
+        and not capture_incomplete
+        and fuel_covered == covered
+    )
+    mpg = distance / fuel * (3.785411784 / 1.609344) if fuel and complete else None
+    if not all(math.isfinite(v) for v in (covered, skipped, distance, fuel, mpg or 0)):
+        raise ValueError("samples exceed numerical range")
+    return {
+        "samples": samples,
+        "max_gap_s": max_gap_s,
+        "gap_count": gaps,
+        "skipped_s": skipped,
+        "covered_s": covered,
+        "fuel_covered_s": fuel_covered,
+        "idle_s": idle,
+        "idle_fuel_l": idle_fuel if idle_fuel_complete else None,
+        "distance_km": distance,
+        "fuel_l": fuel if fuel_covered else None,
+        "us_mpg": mpg,
+        "recording_incomplete": terminal or capture_incomplete or not covered,
+        "speed_bands": [band.report(mph) for mph, band in sorted(bands.items())],
+    }
