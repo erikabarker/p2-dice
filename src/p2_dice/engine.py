@@ -74,6 +74,8 @@ class _Session:
         raise TimeoutError(f"No acknowledgement for DiCE command 0x{body[0]:02x}")
 
     def stored(self, channel: int) -> tuple[int, list[str]]:
+        if self.buffer:
+            raise ValueError("DiCE data buffered before Mode 03 request")
         # A freshly allocated channel starts at tag zero. This is its only transmission.
         deadline = monotonic() + 3.0
         self.send(bytes((0x84, channel)) + bytes.fromhex("08 00 00 00 68 6a f1 03"))

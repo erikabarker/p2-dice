@@ -206,3 +206,21 @@ def test_cli_reports_only_a_verified_stored_code(
         assert output.out == ""
         assert "Mode 03" in output.err
     assert not link.steps
+
+
+@pytest.mark.parametrize("prefix_length", [1, len(ecu_reply())])
+def test_event_buffered_before_mode03_aborts_without_querying_car(prefix_length: int) -> None:
+    steps = script(b"")
+    query = next(i for i, (req, _) in enumerate(steps) if req == _REQUEST)
+    del steps[query]
+    init, ack = steps[query - 1]
+    remove, removed = steps[query]
+    stale = ecu_reply()
+    steps[query - 1] = (init, ack + stale[:prefix_length])
+    steps[query] = (remove, stale[prefix_length:] + removed)
+    link = ScriptedLink(steps)
+    with pytest.raises(ValueError, match="buffered before Mode 03"):
+        read_stored_codes(link)
+    assert _REQUEST not in link.writes
+    assert link.writes[-4:] == _RELEASE
+    assert not link.steps
