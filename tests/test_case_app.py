@@ -1,0 +1,54 @@
+import json
+from pathlib import Path
+
+import pytest
+from test_cem import END, MIDDLE, REQUEST, START
+from test_console import embedded
+from test_d2_scan import ECM_REPLY, ECM_REQUEST
+
+from p2_dice.case_app import refresh
+
+
+def test_case_reopens_mixed_trace_once_and_keeps_failed_import_out(tmp_path: Path) -> None:
+    case = tmp_path / "case.json"
+    archive = tmp_path / "local-scans"
+    case.write_text(json.dumps({"archive": str(archive)}))
+    trace = tmp_path / "source.txt"
+    trace.write_text("\n".join([REQUEST, START, ECM_REQUEST, ECM_REPLY, MIDDLE, END]))
+    page, status = refresh(case, "import", trace)
+    assert status == 0
+    refresh(case, "import", trace)
+    refresh(case, "open")
+    model = embedded(page)
+    assert len(model["scan_batches"]) == 1
+    assert [c["module"] for c in model["captures"]] == ["CEM", "ECM"]
+    assert model["discoveries"] == []
+    assert len(model["modules"]) == 22
+    existing = page.read_bytes()
+    trace.write_text("malformed text")
+    with pytest.raises(ValueError, match="CAN trace"):
+        refresh(case, "import", trace)
+    assert page.read_bytes() == existing
+    assert len(list(archive.glob("*.trace"))) == 1
+
+
+def test_empty_probe_does_not_erase_previous_source_evidence(tmp_path: Path) -> None:
+    case = tmp_path / "case.json"
+    archive = tmp_path / "captures"
+    archive.mkdir()
+    case.write_text(json.dumps({"archive": str(archive)}))
+    signals = dict.fromkeys(["speed_kph", "fuel_rate_lph", "maf_gps", "rpm", "load_pct"], "unknown")
+    signals["speed_kph"] = "advertised"
+    source = {"source_address": "0x12", "signals": signals}
+    report = {
+        "kind": "obd-capabilities",
+        "time": "2026-01-01T00:00:00Z",
+        "status": "partial",
+        "sources": [source],
+    }
+    (archive / "obd-1.json").write_text(json.dumps(report))
+    (archive / "obd-2.json").write_text(json.dumps({**report, "sources": []}))
+    page, _ = refresh(case, "open")
+    result = embedded(page)
+    assert [r["data"]["sources"] for r in result["discoveries"]] == [[source], []]
+    assert result["captures"] == []

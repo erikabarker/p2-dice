@@ -188,6 +188,7 @@ nav button[aria-pressed="true"] {
 .network-node small { color: var(--muted); }
 .network-node .observed { color: #155941; }
 .network-node:hover { background: var(--tint); }
+.catalog-heading { margin-top: 1.5rem; }
 #network .section { overflow-x: auto; }
 .controls input,
 .controls select {

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -82,6 +83,47 @@ def _evap_followup(sessions: list[dict]) -> list[dict]:
     return results
 
 
+SIGNALS = {
+    "speed_kph": "Road speed",
+    "fuel_rate_lph": "Fuel rate",
+    "maf_gps": "Airflow",
+    "rpm": "Engine RPM",
+    "load_pct": "Calculated load",
+}
+
+
+def _discovery(path: Path) -> dict:
+    report, digest = _load(path)
+    if (
+        report.get("kind") != "obd-capabilities"
+        or report.get("status") not in ("complete", "partial")
+        or not isinstance(report.get("sources"), list)
+    ):
+        raise ValueError(f"{path.name}: expected an OBD capability report")
+    seen = set()
+    for row in report["sources"]:
+        if not isinstance(row, dict):
+            raise ValueError(f"{path.name}: invalid OBD source")
+        address = row.get("source_address")
+        signals = row.get("signals")
+        if (
+            not isinstance(address, str)
+            or not re.fullmatch(r"0x[0-9A-F]{2}", address)
+            or address in seen
+            or not isinstance(signals, dict)
+            or set(signals) != set(SIGNALS)
+            or any(v not in ("advertised", "not_advertised", "unknown") for v in signals.values())
+        ):
+            raise ValueError(f"{path.name}: invalid OBD signal inventory")
+        seen.add(address)
+    return {
+        "name": path.name,
+        "source_uri": path.resolve().as_uri(),
+        "sha256": digest,
+        "data": report,
+    }
+
+
 def build_console(
     output: Path,
     snapshots: list[Path],
@@ -90,7 +132,10 @@ def build_console(
     captures: list[dict] | None = None,
     trips: list[Path] | None = None,
     fills: Path | None = None,
+    discovery: Path | list[Path] | None = None,
+    scans: list[Path] | None = None,
 ) -> None:
+    from p2_dice.capabilities import controller_capabilities
     from p2_dice.fill_log import fill_intervals
     from p2_dice.modules import MODULES
 
@@ -134,12 +179,32 @@ def build_console(
         from p2_dice.trip import trip_efficiency
 
         trip_reports = [{"name": path.name, "summary": trip_efficiency(path)} for path in trips]
+    batches = []
+    decoded = list(captures or [])
+    if scans:
+        from p2_dice.d2_scan import import_d2_scan
+
+        for path in scans:
+            batch = import_d2_scan(path)
+            batches.append(
+                {"name": path.name, "source_uri": path.resolve().as_uri(), "data": batch}
+            )
+            for transaction in batch["transactions"]:
+                result = transaction.get("result")
+                if transaction["status"] == "replied" and isinstance(result, dict):
+                    decoded.append(result)
     payload = {
+        "scan_batches": batches,
+        "signal_names": SIGNALS,
+        "discoveries": [
+            _discovery(path)
+            for path in ([discovery] if isinstance(discovery, Path) else discovery or [])
+        ],
         "trips": trip_reports,
         "fills": fill_intervals(fills) if fills else [],
-        "modules": MODULES,
+        "modules": [dict(m, capability=controller_capabilities(m["code"])) for m in MODULES],
         "wiring": index,
-        "captures": captures or [],
+        "captures": decoded,
         "sessions": sessions,
         "evap_followup": _evap_followup(sessions),
     }

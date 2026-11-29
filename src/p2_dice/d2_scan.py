@@ -4,6 +4,7 @@ import hashlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypedDict
 
 from p2_dice.cem import CEM_IDENTIFICATION_REQUEST, decode_cem_identification
 from p2_dice.d2_trace import read_excerpt, records
@@ -58,7 +59,15 @@ class _Transaction:
         return True
 
 
-def import_d2_scan(path: Path) -> dict[str, object]:
+class ScanReport(TypedDict):
+    protocol: str
+    evidence: str
+    trace_sha256: str
+    record_count: int
+    transactions: list[dict[str, object]]
+
+
+def import_d2_scan(path: Path) -> ScanReport:
     """Import an ordered trace and report each diagnostic request once."""
     raw = read_excerpt(path)
     digest = hashlib.sha256(raw).hexdigest()

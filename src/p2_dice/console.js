@@ -115,8 +115,37 @@ function renderNetwork() {
 	const panel = el("network");
 	panel.replaceChildren();
 	const count = new Set(captures.map((record) => record.module)).size;
-	add(panel, "h2", "Vehicle network");
+	add(panel, "h2", "Saved vehicle evidence");
 	add(panel, "p", count + " controllers with Volvo-specific replies in the supplied traces.", "sub");
+	if (captures.length) table(panel, ["Controller", "Hardware number", "Decoded fault codes"], captures.map(record =>
+		[record.module, record.identification?.hardware_part_number ?? "Not read",
+			Array.isArray(record.dtcs) ? record.dtcs.join(", ") || "None reported" : "Not read"]));
+	const observed = new Set(sessions.flatMap(({data: s}) =>
+		["stored", "pending", "readiness"].flatMap(key => (s[key]?.responses ?? [])
+			.filter(row => row.status === "replied").map(row => row.source_address))));
+	if (observed.size)
+		add(panel, "p", "Emissions responders in archived scans: " + [...observed].sort().join(", ") + ". Their Volvo module identities are unverified.", "sub");
+	for (const capture of data.discoveries.toReversed()) {
+		const section = group(panel, "Parked OBD capability check");
+		add(section, "p", "Recorded " + capture.data.time + " · " + capture.data.status);
+		const labels = {advertised: "Advertised", not_advertised: "Not advertised", unknown: "Unknown"};
+		table(section, ["Source", ...Object.values(data.signal_names)], capture.data.sources.map(row =>
+			[row.source_address, ...Object.keys(data.signal_names).map(key => labels[row.signals[key]])]));
+		if (capture.data.error) add(section, "p", capture.data.error);
+		add(section, "p", "An advertised signal still needs a successful measurement.", "sub");
+		link(section, "Open original report", capture.source_uri);
+	}
+	for (const scan of data.scan_batches) {
+		const section = group(panel, "Recorded Volvo readout · " + scan.name);
+		const rows = scan.data.transactions.map(t => [
+			t.request_record, t.operation ?? "Unrecognized request", t.status, t.result?.module ?? "—",
+		]);
+		if (rows.length) table(section, ["Record", "Operation", "Outcome", "Module"], rows);
+		else add(section, "p", "No diagnostic request in this excerpt.");
+		link(section, "Open source trace", scan.source_uri);
+	}
+	add(panel, "h2", "Factory network reference", "catalog-heading");
+	add(panel, "p", "2004 V70/XC70 · equipment varies by configuration", "sub");
 	const lanes = [
 		["Network gateway", ["CEM"]],
 		["High-speed CAN", ["ECM", "TCM", "BCM", "DEM", "SAS"]],
@@ -318,6 +347,19 @@ function renderModule(d, m) {
 	);
 	moduleDrawings(d, m);
 	add(group(d, "Applicability"), "p", m.qualification);
+	const cap = m.capability;
+	const available = group(d, "Available in this Mac app");
+	if (cap.app_reads.length) bullets(available, cap.app_reads);
+	else add(available, "p", "A named diagnostic read for this controller has yet to be implemented.");
+	for (const [key, title] of [["owner_preferences", "Documented settings"], ["experiments", "Efficiency experiments"], ["maintenance", "Maintenance checks"]]) {
+		if (!cap[key].length) continue;
+		const section = group(d, title);
+		for (const item of cap[key]) {
+			add(section, "h4", item.title);
+			add(section, "p", item.detail);
+			if (safeURL(item.source)) link(section, "Technical reference", item.source);
+		}
+	}
 	bullets(group(d, "Inputs and readings"), m.reads);
 	bullets(group(d, "Functions controlled by this module"), m.controls);
 	if (matches.length) {

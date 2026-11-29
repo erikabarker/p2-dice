@@ -171,6 +171,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     dashboard.add_argument("--manual", type=Path, help="matching local wiring PDF")
     dashboard.add_argument("--cem-trace", type=Path, help="saved CEM identification exchange")
     dashboard.add_argument("--ecm-trace", type=Path, help="saved Volvo ECM fault-code exchange")
+    dashboard.add_argument(
+        "--d2-scan", type=Path, action="append", help="recorded mixed Volvo readout excerpt"
+    )
+    dashboard.add_argument("--discovery", type=Path, help="saved OBD capability report")
     for name in ("import-cem-identification", "import-ecm-dtcs"):
         commands.add_parser(name, help="decode a saved Volvo diagnostic trace").add_argument(
             "path", type=Path
@@ -208,6 +212,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     records,
                     args.trip,
                     args.fills,
+                    args.discovery,
+                    args.d2_scan,
                 )
                 print(args.output.resolve())
             else:
