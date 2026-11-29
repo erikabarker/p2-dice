@@ -25,6 +25,7 @@ struct CaseData: Decodable {
   let lamp_warnings: [LampWarning]?
   let component_cases: [String: ComponentCase]?
   struct ComponentCase: Decodable {
+    let part_number: String?
     let condition: String
     let systems, controllers, observations, readings, functions, operations, checks: [String]
   }

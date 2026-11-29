@@ -47,6 +47,10 @@ struct ComponentInspector: View {
   @FieldState private var entry = false
   @FieldState private var kind = "observed"
   @FieldState private var note = ""
+  private var characterLimit: Int { kind == "part-number" ? 80 : 600 }
+  private var recordedNumber: String {
+    dossier?.part_number?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
   private var trimmedNote: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
   @ViewBuilder private func section(_ title: String, _ lines: [String]) -> some View {
     if !lines.isEmpty {
@@ -76,8 +80,12 @@ struct ComponentInspector: View {
         Text("No case dossier loaded.").font(.caption).foregroundStyle(.secondary)
       }
       Button("Record finding…") { entry = true }.disabled(busy)
-      if !part.description.isEmpty {
-        CatalogSearch(description: part.description)
+      if !recordedNumber.isEmpty {
+        Text("Recorded part reference").font(.caption.bold())
+        Text(recordedNumber).font(.system(.body, design: .monospaced))
+      }
+      if !recordedNumber.isEmpty || !part.description.isEmpty {
+        CatalogSearch(description: recordedNumber.isEmpty ? part.description : recordedNumber)
       }
       DisclosureGroup("Factory drawing references") {
         ForEach((wiring.page_catalog ?? []).filter { part.pages.contains($0.page) }) { ref in
@@ -97,12 +105,16 @@ struct ComponentInspector: View {
           Text("Record finding · " + part.id).font(.headline)
           Text(part.description)
           Picker("Finding type", selection: $kind) {
-            ForEach(["observed", "measured", "tested", "repaired"], id: \.self) {
-              Text($0.capitalized).tag($0)
+            ForEach(["observed", "measured", "tested", "repaired", "part-number"], id: \.self) {
+              Text($0 == "part-number" ? "Part number" : $0.capitalized).tag($0)
             }
           }.pickerStyle(.segmented)
-          TextField("Finding, value and units, or work performed", text: $note, axis: .vertical)
-            .textFieldStyle(.roundedBorder).lineLimit(2...5)
+          TextField(
+            kind == "part-number"
+              ? "Part number from label or record" : "Finding, value and units, or work performed",
+            text: $note, axis: .vertical
+          )
+          .textFieldStyle(.roundedBorder).lineLimit(2...5)
           HStack {
             Button("Cancel", role: .cancel) { entry = false }
             Spacer()
@@ -110,9 +122,11 @@ struct ComponentInspector: View {
               record(kind, trimmedNote)
               entry = false
             }
-            .disabled(busy || trimmedNote.isEmpty || trimmedNote.count > 240)
+            .disabled(busy || trimmedNote.isEmpty || trimmedNote.count > characterLimit)
           }
-          if trimmedNote.count > 240 { Text("Use 240 characters or fewer.").font(.caption) }
+          if trimmedNote.count > characterLimit {
+            Text("Use \(characterLimit) characters or fewer.").font(.caption)
+          }
         }.padding(20).frame(width: 420)
       }
   }
