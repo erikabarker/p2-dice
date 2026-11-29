@@ -21,6 +21,7 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
     previous: tuple[float, float | None, float | None] | None = None
     distance = fuel = covered = fuel_covered = idle = idle_fuel = skipped = 0.0
     idle_fuel_complete = True
+    support_seen = False
     terminal = False
     gaps = samples = 0
     source = ""
@@ -36,7 +37,13 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
             if terminal:
                 raise ValueError("rows after terminal recording status")
             status = row.get("status", "")
-            if "status" in names and status not in {"ok", "partial", "error", "interrupted"}:
+            if "status" in names and status not in {
+                "ok",
+                "partial",
+                "error",
+                "interrupted",
+                "support",
+            }:
                 raise ValueError(f"line {reader.line_num}: unsupported status")
             terminal = status in {"error", "interrupted"}
             timestamp = _measurement(row["elapsed_s"], reader.line_num)
@@ -53,6 +60,11 @@ def trip_efficiency(path: Path, max_gap_s: float = 5) -> dict[str, float | int |
                 if source and address != source:
                     raise ValueError("multiple source addresses in recording")
                 source = address
+            if status == "support":
+                if support_seen or previous is not None or speed is not None or rate is not None:
+                    raise ValueError("expected one initial support row without measurements")
+                support_seen = True
+                continue
             if previous is not None:
                 start, start_speed, start_rate = previous
                 dt = timestamp - start
