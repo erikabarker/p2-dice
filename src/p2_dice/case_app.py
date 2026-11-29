@@ -236,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     observer.add_argument("condition", choices=("lit", "out", "intermittent"))
     actions.add_parser("native-symptom").add_argument("symptom")
     actions.add_parser("native-session")
+    actions.add_parser("native-clear-emissions")
     actions.add_parser("native-refresh")
     actions.add_parser("native-discover")
     actions.add_parser("native-import").add_argument("trace", type=Path)
@@ -250,6 +251,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "install":
             install(args.settings, args.app, args.parked_bridge)
             return 0
+        if args.action == "native-clear-emissions":
+            from p2_dice.case_clear import clear_case
+
+            return clear_case(args.settings)
         action = args.action.removeprefix("native-")
         output, status = refresh(
             args.settings,

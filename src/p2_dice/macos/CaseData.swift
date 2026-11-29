@@ -462,10 +462,60 @@ final class CaseStore: ObservableObject {
 
   var parkedReadLabel: String { supportsParkedBaseline ? "Parked baseline" : "CEM ID & ECM faults" }
 
+  struct EmissionsClear: Decodable {
+    struct Capture: Decodable { let time, status, summary: String }
+    struct Acknowledgement: Decodable { let time, source: String }
+    let time, status, summary: String
+    let before, after: Capture?
+    let ack: Acknowledgement?
+    let clear_error: String?
+  }
+
+  @Published private(set) var lastEmissionsClear: EmissionsClear?
+  @Published private(set) var emissionsClearError: String?
+  @Published private(set) var clearingEmissions = false
+
+  var canClearEmissions: Bool { adapters == 1 && !busy }
+
+  func clearEmissions() {
+    guard canClearEmissions, diceCount() == 1 else {
+      emissionsClearError = "The clear needs one connected DiCE and an idle workbench."
+      return
+    }
+    run("native-clear-emissions")
+  }
+
+  func loadEmissionsClear() {
+    guard !clearingEmissions else { return }
+    struct Settings: Decodable { let archive: String }
+    do {
+      let file = URL(fileURLWithPath: try resourcePath("case-path"))
+      let decoder = JSONDecoder()
+      let settings = try decoder.decode(Settings.self, from: Data(contentsOf: file))
+      let archive = URL(fileURLWithPath: settings.archive, relativeTo: file.deletingLastPathComponent())
+      let files = try FileManager.default.contentsOfDirectory(
+        at: archive, includingPropertiesForKeys: nil)
+      if let newest = files.filter({
+        $0.lastPathComponent.hasPrefix("emissions-clear-") && $0.pathExtension == "json"
+      }).max(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        lastEmissionsClear = try decoder.decode(EmissionsClear.self, from: Data(contentsOf: newest))
+      }
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return
+    } catch {
+      emissionsClearError = "Could not read the emissions clear archive: " + error.localizedDescription
+    }
+  }
+
   private struct BridgeOutcome: Decodable { let status, summary: String }
 
   func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
     guard !busy else { return }
+    let clear = action == "native-clear-emissions"
+    if clear {
+      emissionsClearError = nil
+      lastEmissionsClear = nil
+    }
     do {
       let python = try resourcePath("python-path")
       let settings = try resourcePath("case-path")
@@ -482,6 +532,7 @@ final class CaseStore: ObservableObject {
         arguments = ["-m", question == nil ? "p2_dice.case_app" : "p2_dice.case_agent", settings, action] + extra
       }
       busy = true
+      if clear { clearingEmissions = true }
       events.append("Started · \(label)")
       if question != nil {
         agentReply = ""
@@ -515,7 +566,15 @@ final class CaseStore: ObservableObject {
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
           if question != nil { agentReply = result.1 }
-          if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+          if clear {
+            if let report = try? JSONDecoder().decode(EmissionsClear.self, from: Data(result.1.utf8)) {
+              lastEmissionsClear = report
+              events.append("Emissions clear · \(report.status)\n\(report.summary)")
+            } else {
+              emissionsClearError = "Clear result unavailable · " + result.1
+              events.append(emissionsClearError ?? status)
+            }
+          } else if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
             events.append("\(label) · \(report.status)\n\(report.summary)")
           } else {
             events.append(
@@ -526,10 +585,13 @@ final class CaseStore: ObservableObject {
           if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
           events.append("\(action) · \(error.localizedDescription)")
           if question != nil { agentReply = error.localizedDescription }
+          if clear { emissionsClearError = error.localizedDescription }
         }
+        if clear { clearingEmissions = false }
         busy = false
       }
     } catch {
+      if clear { emissionsClearError = error.localizedDescription }
       if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
       events.append(error.localizedDescription)
     }
