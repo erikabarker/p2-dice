@@ -180,3 +180,22 @@ def test_final_fragment_dtc_words_can_contain_negative_header_bytes(tmp_path: Pa
     supported = scan(tmp_path, other, ECM_REQUEST, start, end)["transactions"][1]
     assert supported["status"] == "replied"
     assert supported["result"]["dtcs"] == ["ECM-1234", "ECM-5678", "ECM-7A7F", "ECM-AE11"]
+
+
+@pytest.mark.parametrize(
+    ("second", "error"),
+    [
+        ("(1.000001) can1 00800021#CF7AEE1112345678", "more than one"),
+        ("(0.999999999) can0 00800021#CF7AEE1112345678", "chronological"),
+        ("(1.000001) can0 00800021#CF7AEE11", "eight data bytes"),
+        ("(1.000001) can0 800#12", "identifier"),
+        ("(1.000001) can0 20000000#00", "identifier"),
+        ("(1.000001) can0 00800021##0CF7AEE1112345678", "classic CAN"),
+        ("(1.000001) can0 00800021#R8", "classic CAN"),
+        ("(1.000001) can0 00800021#CF7AEE1112345678 T", "locally transmitted"),
+        ("DROPCOUNT: dropped 1 CAN frame on 'can0' socket", "classic CAN"),
+    ],
+)
+def test_candump_rejects_ambiguous_or_incomplete_evidence(tmp_path: Path, second: str, error: str):
+    with pytest.raises(ValueError, match=error):
+        scan(tmp_path, "(1.000000) can0 000FFFFE#CB7AAE1100000000", second)

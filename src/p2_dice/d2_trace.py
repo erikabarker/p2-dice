@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 
 _DATA = rb"([A-Fa-f0-9]{2}(?:[ \t]+[A-Fa-f0-9]{2}){7})"
@@ -9,6 +10,36 @@ _HS = re.compile(rb"CAN_HS[ \t]+(--->|<---)[ \t]+ID=([A-Fa-f0-9]{8})[ \t]+data="
 _EXT = re.compile(rb"(->|<-) E id = ([A-Fa-f0-9]{8}) len = 8 data =\s*" + _DATA)
 _ID = re.compile(rb"ID = ([A-Fa-f0-9]{1,8})x")
 _BYTES = re.compile(rb"Data = " + _DATA)
+
+_CANDUMP = re.compile(
+    rb"\(([0-9]{1,12})\.([0-9]{6}(?:[0-9]{3})?)\)[ \t]+(\S+)[ \t]+"
+    rb"([A-Fa-f0-9]{3}|[A-Fa-f0-9]{8})#((?:[A-Fa-f0-9]{2}){0,8})(?:[ \t]+([RT]))?"
+)
+
+
+def _candump_records(lines: Iterator[bytes]) -> Iterator[tuple[bool, int, bytes]]:
+    interface = None
+    previous = (0, 0)
+    for line in lines:
+        record = _CANDUMP.fullmatch(line)
+        if not record:
+            raise ValueError("Expected a classic CAN data frame in compact candump format")
+        if interface is not None and record[3] != interface:
+            raise ValueError("The candump excerpt contains more than one CAN interface")
+        interface = record[3]
+        timestamp = (int(record[1]), int(record[2].ljust(9, b"0")))
+        if timestamp < previous:
+            raise ValueError("The candump excerpt is out of chronological order")
+        previous = timestamp
+        identifier = int(record[4], 16)
+        if identifier > (0x7FF if len(record[4]) == 3 else 0x1FFFFFFF):
+            raise ValueError("Invalid candump CAN identifier")
+        payload = bytes.fromhex(record[5].decode("ascii"))
+        if identifier in (0x000FFFFE, 0x01000003, 0x00800021) and len(payload) != 8:
+            raise ValueError("Expected eight data bytes for a D2 diagnostic frame")
+        if identifier in (0x01000003, 0x00800021) and record[6] == b"T":
+            raise ValueError("Controller response marked as locally transmitted")
+        yield identifier == 0x000FFFFE, identifier, payload
 
 
 def read_excerpt(path: Path) -> bytes:
@@ -24,6 +55,9 @@ def read_excerpt(path: Path) -> bytes:
 def records(raw: bytes) -> Iterator[tuple[bool, int, bytes]]:
     lines = iter(line.strip() for line in raw.splitlines() if line.strip())
     first = next(lines, b"")
+    if first.startswith(b"("):
+        yield from _candump_records(chain((first,), lines))
+        return
     style = _HS if first.startswith(b"CAN_HS") else _ID if first.startswith(b"ID ") else _EXT
     line = first
     while line:

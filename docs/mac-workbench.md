@@ -2,7 +2,7 @@
 
 Open the app from Finder. The vehicle plan shows 11 controller locations from the 2004 factory wiring manual. Select a pin to see the controller's function, read capabilities, archived replies and factory location drawing. The colored lines show how controllers share the high- and low-speed networks. Use the manual to find the physical harness. The searchable catalog includes 22 controller references across vehicle configurations.
 
-**Replay archive** displays saved diagnostic activity. **Import trace** accepts a supported [D2 text trace](d2-scan.md) recorded from the case vehicle. A matching request and validated reply can identify CEM hardware or report ME7 faults. Reimporting identical bytes preserves one copy of the original trace.
+**Replay archive** displays saved diagnostic activity. **Import trace** accepts a supported [D2 text trace](d2-scan.md) recorded from the case vehicle. Compact single-bus candump logs are accepted directly. A matching request and validated reply can identify CEM hardware or report ME7 faults. Reimporting identical bytes preserves one copy of the original trace.
 
 **Parked signal check** reads the standard OBD signals advertised by each responding source. The program keeps partial replies and unknowns. Confirming the installed Volvo controller inventory still requires manufacturer-specific replies from the vehicle.
 

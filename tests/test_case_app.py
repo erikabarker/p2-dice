@@ -14,12 +14,27 @@ from p2_dice.case_app import install, refresh
 from p2_dice.wiring import DIGEST
 
 
-def test_case_reopens_mixed_trace_once_and_keeps_failed_import_out(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "\n".join([REQUEST, START, ECM_REQUEST, ECM_REPLY, MIDDLE, END]),
+        """(1.000000) can0 000FFFFE#CB50B9F000000000
+(1.000001) can0 01000003#8F50F9F000012345 R
+(1.000002) can0 237#01
+(1.000003) can0 000FFFFE#CB7AAE1100000000 T
+(1.000004) can0 00800021#CF7AEE1112345678
+(1.000005) can0 01000003#0967000000000000
+(1.000006) can0 01000003#4C00000000000000""",
+    ],
+)
+def test_case_reopens_mixed_trace_once_and_keeps_failed_import_out(
+    tmp_path: Path, contents: str
+) -> None:
     case = tmp_path / "case.json"
     archive = tmp_path / "local-scans"
     case.write_text(json.dumps({"archive": str(archive)}))
     trace = tmp_path / "source.txt"
-    trace.write_text("\n".join([REQUEST, START, ECM_REQUEST, ECM_REPLY, MIDDLE, END]))
+    trace.write_text(contents)
     page, status = refresh(case, "import", trace)
     assert status == 0
     refresh(case, "import", trace)
