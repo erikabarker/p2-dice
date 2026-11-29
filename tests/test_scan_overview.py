@@ -18,6 +18,7 @@ def test_native_overview_decodes_mixed_batches_and_individual_imports(tmp_path: 
             str(source / "AdapterConnection.swift"),
             str(source / "TripLive.swift"),
             str(source / "CaseData.swift"),
+            str(source / "ReportArchive.swift"),
             str(source / "ModuleScanResults.swift"),
             str(Path(__file__).parent / "macos/ScanOverviewCheck.swift"),
             "-o",

@@ -293,7 +293,9 @@ struct Workbench: View {
     }
     .sheet(isPresented: $agent) { agentPanel }
     .sheet(isPresented: $scanResults) {
-      if let data = store.data { ModuleScanResults(data: data) }
+      if let data = store.data {
+        ModuleScanResults(data: data, settings: { try store.resourcePath("case-path") })
+      }
     }
     .sheet(isPresented: $symptomEntry) {
       VStack(alignment: .leading, spacing: 12) {

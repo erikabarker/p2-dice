@@ -44,6 +44,19 @@ The North American [2004 XC70 owner’s manual](https://manuals.plus/m/8a580807e
 
 ## Where to find a whole-car readout
 
+**Historical shop scans** in Scan results lists each shop report by source and
+date. Expand a controller to read its reported faults. An explicit empty list
+means the shop recorded zero codes. The unlisted group identifies catalog
+controllers the report did not cover. These observations stay separate from the
+named D2 reply count.
+
+To transcribe a report, save `shop-scan.json` in the private case's configured
+archive. Enter the report date, source, and only the modules it actually lists.
+
+```json
+{"reports":[{"date":"2000-01-01","source":"Example shop scan","modules":[{"module":"CEM","codes":[{"code":"CEM-1234","description":"Example fault"}]},{"module":"TCM","codes":[]}]}]}
+```
+
 **Vehicle plan → Scan results** shows named replies from imported Volvo D2
 traces. This version decodes central electronics (CEM) identification and
 the supported petrol engine controller (ECM) trouble-code reply. A missing

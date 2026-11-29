@@ -3,14 +3,41 @@ import Foundation
 import PDFKit
 
 struct ReportArchive {
-  let directory: URL
+  private let archive: URL
+  private var directory: URL { archive.appendingPathComponent("scan-reports", isDirectory: true) }
 
   init(settings: String) throws {
     struct Paths: Decodable { let archive: String }
     let file = URL(fileURLWithPath: settings)
     let paths = try JSONDecoder().decode(Paths.self, from: Data(contentsOf: file))
-    directory = URL(fileURLWithPath: paths.archive, relativeTo: file.deletingLastPathComponent())
-      .standardizedFileURL.appendingPathComponent("scan-reports", isDirectory: true)
+    archive =
+      URL(fileURLWithPath: paths.archive, relativeTo: file.deletingLastPathComponent())
+      .standardizedFileURL
+  }
+
+  struct ShopReport: Decodable {
+    struct ModuleResult: Decodable {
+      struct Code: Decodable { let code, description: String }
+      let module: String
+      let codes: [Code]
+    }
+    let date, source: String
+    let modules: [ModuleResult]
+
+    func unlisted(in catalog: [String]) -> [String] {
+      let listed = Set(modules.map(\.module))
+      return catalog.filter { !listed.contains($0) }.sorted()
+    }
+  }
+
+  func shopReports() throws -> [ShopReport] {
+    struct Index: Decodable { let reports: [ShopReport] }
+    let file = archive.appendingPathComponent("shop-scan.json")
+    do {
+      return try JSONDecoder().decode(Index.self, from: Data(contentsOf: file)).reports
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return []
+    }
   }
 
   func reports() throws -> [URL] {

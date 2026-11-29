@@ -1,5 +1,7 @@
 import SwiftUI
 
+private typealias ScanState<Value> = SwiftUI.State<Value>
+
 enum D2Read: String, CaseIterable {
   case cem = "cem_identification"
   case ecm = "ecm_dtcs"
@@ -80,6 +82,9 @@ extension CaseData {
 
 struct ModuleScanResults: View {
   let data: CaseData
+  let settings: () throws -> String
+  @ScanState private var reports: [ReportArchive.ShopReport] = []
+  @ScanState private var reportError: String?
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -100,6 +105,17 @@ struct ModuleScanResults: View {
       Divider()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 16) {
+          if let reportError {
+            Text("Could not read the shop scan history: " + reportError).foregroundStyle(.orange)
+          }
+          if !reports.isEmpty {
+            Text("Historical shop scans").font(.headline)
+            ForEach(Array(reports.enumerated()), id: \.offset) { _, report in
+              shopReport(report)
+            }
+            Divider()
+            Text("Imported Volvo D2 traces").font(.headline)
+          }
           if data.scan_batches.isEmpty && data.individualD2Reads.isEmpty {
             Text(
               "No Volvo D2 trace has been imported. Use Import trace to view recorded module results."
@@ -147,6 +163,42 @@ struct ModuleScanResults: View {
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       }
     }.padding().frame(minWidth: 520, idealWidth: 650, minHeight: 360, idealHeight: 550)
+      .onAppear {
+        do {
+          reports = try ReportArchive(settings: settings()).shopReports()
+          reportError = nil
+        } catch {
+          reports = []
+          reportError = error.localizedDescription
+        }
+      }
+  }
+
+  private func shopReport(_ report: ReportArchive.ShopReport) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(report.source).bold()
+      Text(report.date).font(.caption).foregroundStyle(.secondary)
+      ForEach(Array(report.modules.enumerated()), id: \.offset) { _, row in
+        if row.codes.isEmpty {
+          Text(row.module + " · 0 codes reported")
+        } else {
+          DisclosureGroup(
+            "\(row.module) · \(row.codes.count) " + (row.codes.count == 1 ? "code" : "codes")
+          ) {
+            ForEach(Array(row.codes.enumerated()), id: \.offset) { _, fault in
+              Text(fault.code + " · " + fault.description).frame(
+                maxWidth: .infinity, alignment: .leading)
+            }
+          }
+        }
+      }
+      let unlisted = report.unlisted(in: data.modules.map(\.code))
+      if !unlisted.isEmpty {
+        DisclosureGroup("Not listed in this report") {
+          Text(unlisted.joined(separator: ", ")).frame(maxWidth: .infinity, alignment: .leading)
+        }.foregroundStyle(.secondary)
+      }
+    }
   }
 
   private func transactions(_ rows: [CaseData.Batch.Body.Transaction]) -> some View {
