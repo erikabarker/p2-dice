@@ -35,7 +35,7 @@ struct FactoryPage: NSViewRepresentable {
 struct Workbench: View {
   @ObservedObject var store: CaseStore
   @ViewState private var selected = "ECM"
-  @ViewState private var mode = "Vehicle plan"
+  @ViewState private var mode = "Overview"
   @AppStorage("TripMetricUnits") private var metric = false
   @ViewState private var shoppingCode: String?
   private var shoppingPart: CaseData.Part? {
@@ -44,12 +44,23 @@ struct Workbench: View {
   @ViewState private var partID: String?
   @ViewState private var partFilter = ""
   @ViewState private var componentSystem = ""
+  @ViewState private var circuits: [String: FactoryCircuit] = [:]
+  @ViewState private var circuitError: String?
+  @ViewState private var tracedOnly = false
+  @ViewState private var commands = false
+  @ViewState private var scanStarted = false
+  @ViewState private var previousScan: Date?
+  @ViewState private var previousEmissions: String?
+  @ViewState private var scanFeedback = ""
   private var componentSystems: [String] {
     Set(store.data?.component_cases?.values.flatMap(\.systems) ?? []).sorted()
   }
   private var parts: [CaseData.Wiring.Component] {
     (store.data?.wiring?.components ?? []).filter {
-      $0.matches(partFilter, dossier: store.data?.component_cases?[$0.id])
+      (!tracedOnly || circuits[$0.id] != nil)
+        && ($0.matches(partFilter, dossier: store.data?.component_cases?[$0.id])
+          || circuits[$0.id]?.name.localizedCaseInsensitiveContains(partFilter) == true
+          || (!partFilter.isEmpty && circuits[$0.id]?.module.localizedCaseInsensitiveContains(partFilter) == true))
         && (componentSystem.isEmpty
           || store.data?.component_cases?[$0.id]?.systems.contains(componentSystem) == true)
     }
@@ -81,6 +92,7 @@ struct Workbench: View {
   @ViewState private var sheet: SheetPage?
   @ViewState private var replay: [String] = []
   @ViewState private var logFilter = ""
+  @ViewState private var activityExpanded = false
   @ViewState private var scanResults = false
   @ViewState private var symptomEntry = false
   @ViewState private var symptom = ""
@@ -88,41 +100,55 @@ struct Workbench: View {
   @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
   private var viewPicker: some View {
-    Picker("View", selection: $mode) {
-      ForEach(["Vehicle plan", "Catalog", "Trips", "Lighting", "Components", "Parts"], id: \.self) {
-        Text($0)
-      }
-    }.labelsHidden()
+    Picker("Workspace", selection: $mode) {
+      Text("Overview").tag("Overview")
+      Text("Live readings & trips").tag("Trips")
+      Text("Vehicle map").tag("Vehicle plan")
+      Text("Controllers").tag("Catalog")
+      Text("Components & wiring").tag("Components")
+      Text("Lighting").tag("Lighting")
+      Text("Parts").tag("Parts")
+    }
   }
 
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 12) {
-        Image(systemName: "car.side").font(.title2).foregroundStyle(.cyan)
-        VStack(alignment: .leading) {
-          Text("XC70").font(.title2.bold())
-          Text("2004  /  Electrical workbench").font(.caption).foregroundStyle(.secondary)
-        }
+        Label("2004 Volvo XC70", systemImage: "car.side").font(.title3.bold())
         Spacer()
-        ViewThatFits(in: .horizontal) {
-          viewPicker.pickerStyle(.segmented).fixedSize()
-          viewPicker.pickerStyle(.menu).fixedSize()
+        viewPicker.pickerStyle(.menu).fixedSize()
+        if mode != "Overview" {
+          Button("Overview") { mode = "Overview" }
         }
-        Button("Repairs") { repairs = true }
-          .sheet(isPresented: $repairs) {
-            RepairsView(settings: { try store.resourcePath("case-path") })
+        Menu {
+          Button("Service commands…") { commands = true }
+          Button("Repair history") { repairs = true }
+          Button("Scan reports") { reports = true }
+          Button("Refresh saved data") { store.run("native-refresh") }.disabled(store.busy)
+          Button("Import diagnostic trace…") {
+            let picker = NSOpenPanel()
+            picker.title = "Choose a trace from this car"
+            if picker.runModal() == .OK, let url = picker.url {
+              store.run("native-import", [url.path])
+            }
+          }.disabled(store.busy)
+          if store.parkedBridge != nil {
+            Button("Recover interrupted scan") { store.run("parked-collect") }.disabled(store.busy)
           }
-        Button {
-          agent = true
-        } label: {
-          Label("Ask agent", systemImage: "bubble.left.and.bubble.right")
-        }
+          Button("Check supported signals…") { probe = true }.disabled(store.busy)
+          Toggle("Read emissions on connection", isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })).disabled(store.busy)
+          Button("Read emissions only") { store.beginSession() }.disabled(store.busy || store.adapters != 1)
+        } label: { Image(systemName: "ellipsis.circle") }
+          .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More tools")
       }.padding()
       Divider()
       if let error = store.loadError {
         Text("Case data unavailable · \(error)").foregroundStyle(.orange).textSelection(.enabled)
           .padding(7)
       }
+      if mode == "Overview" {
+        overview
+      } else {
       HSplitView {
         VStack(spacing: 0) {
           if mode == "Vehicle plan" {
@@ -150,8 +176,12 @@ struct Workbench: View {
               shoppingCode = $0
             }
           } else if mode == "Components" {
+            Toggle("Only show traced pin connections", isOn: $tracedOnly)
+              .padding(.horizontal).padding(.top, 10).frame(maxWidth: .infinity, alignment: .leading)
+              .disabled(circuits.isEmpty)
+            if let circuitError { Text(circuitError).font(.caption).foregroundStyle(.orange) }
             ComponentList(
-              parts: parts, selected: activePart?.id, systems: componentSystems,
+              parts: parts, selected: activePart?.id, circuits: circuits, systems: componentSystems,
               system: $componentSystem, query: $partFilter
             ) {
               partID = $0
@@ -192,7 +222,9 @@ struct Workbench: View {
             }
           }
           Divider()
-          activity.frame(height: 175)
+          DisclosureGroup("Activity log", isExpanded: $activityExpanded) {
+            activity.frame(height: 150)
+          }.padding(.horizontal, 10).padding(.vertical, 5)
         }.frame(minWidth: 435)
         ScrollView {
           Group {
@@ -208,7 +240,7 @@ struct Workbench: View {
               if let part = activePart, let wiring = store.data?.wiring {
                 ComponentInspector(
                   part: part, wiring: wiring, dossier: store.data?.component_cases?[part.id],
-                  busy: store.busy,
+                  circuit: circuits[part.id], busy: store.busy,
                   record: { kind, note in
                     store.run("native-component", [part.id, kind, note])
                   }
@@ -234,68 +266,57 @@ struct Workbench: View {
               inspector
             }
           }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+          Button("Ask about this view…") { agent = true }.padding(.bottom, 12)
         }
         .frame(minWidth: 240, idealWidth: 295, maxWidth: 390)
       }
-      Divider()
-      HStack {
-        VStack(alignment: .leading) {
-          Text(store.connectionLabel).font(.callout.bold())
-          Text(
-            store.tripActive
-              ? "Trip recording · stop after parking" : "Parked · key II · engine off · Mac awake"
-          ).font(.caption).foregroundStyle(
-            .secondary)
+      }
+    }
+    .sheet(isPresented: $commands) { ServiceCommands(store: store) }
+    .sheet(isPresented: $repairs) { RepairsView(settings: { try store.resourcePath("case-path") }) }
+    .sheet(isPresented: $reports) { ScanReports(settings: { try store.resourcePath("case-path") }) }
+    .alert("Scan your parked car?", isPresented: $controllerRead) {
+      Button("Cancel", role: .cancel) {}
+      Button("Start scan") {
+        previousScan = store.lastControllerRead?.started_at
+        previousEmissions = store.data?.last_parked_session?.time
+        scanFeedback = ""
+        scanStarted = true
+        if store.parkedBridge != nil { store.run("parked-controller-read") }
+        else { store.beginSession() }
+        if !store.busy {
+          scanStarted = false
+          scanFeedback = "Scan did not start. Check the DiCE connection."
         }
-        Spacer()
-        Toggle(
-          "Read emissions on connection",
-          isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })
-        )
-        .disabled(store.busy)
-        Button("Read emissions now") { store.beginSession() }.disabled(
-          store.busy || store.adapters != 1)
-      }.padding(.horizontal, 10).padding(.top, 6)
-      HStack {
-        Button("Refresh archive") { store.run("native-refresh") }
-        Button("Scan reports…") { reports = true }
-          .sheet(isPresented: $reports) { ScanReports(settings: { try store.resourcePath("case-path") }) }
-        Button("Import trace…") {
-          let picker = NSOpenPanel()
-          picker.title = "Choose a trace recorded from this case vehicle"
-          if picker.runModal() == .OK, let url = picker.url {
-            store.run("native-import", [url.path])
-          }
-        }
-        Spacer()
-        if store.busy { ProgressView().controlSize(.small) }
-        if store.parkedBridge != nil {
-          Button(store.supportsParkedBaseline ? "Read parked baseline…" : "Read CEM ID & ECM faults…") {
-            controllerRead = true
-          }
-          .alert(store.supportsParkedBaseline ? "Read a parked baseline?" : "Read CEM identity and engine faults?", isPresented: $controllerRead) {
-            Button("Cancel", role: .cancel) {}
-            Button("Read once") { store.run("parked-controller-read") }
-            Button("Collect previous results") { store.run("parked-collect") }
-          } message: {
-            if store.supportsParkedBaseline {
-              Text("Park with the key at II and the engine off. Windows requests the supported Volvo controller identifications and engine faults, then returns DiCE to the Mac to read emissions codes, readiness, available freeze-frame data and supported signals.")
-            } else {
-              Text("Park the car, turn the key to II and leave the engine off. The prepared Windows DiCE reads the central electronics ID and Volvo engine fault codes.")
-            }
-          }
-        }
-        Button("Parked signal check…") { probe = true }
-      }.disabled(store.busy).padding(10)
+      }
+    } message: {
+      Text(store.parkedBridge != nil
+        ? "Turn the key to II and leave the engine off. The reader will save each controller’s reply."
+        : "This installation can read engine emissions. Turn the key to II and leave the engine off.")
     }
     .background(Color(red: 0.105, green: 0.125, blue: 0.155))
     .preferredColorScheme(.dark).frame(minWidth: 750, minHeight: 510)
     .task {
       store.reload()
+      do { circuits = try FactoryCircuit.load(beside: store.resourcePath("case-path")) }
+      catch { circuitError = "Could not load traced circuits: " + error.localizedDescription }
       store.startMonitor()
     }
     .onReceive(store.$data) { data in
       if data != nil { reloadShopHistory() }
+    }
+    .onChange(of: store.busy) { _, busy in
+      guard scanStarted && !busy else { return }
+      scanStarted = false
+      if let date = store.lastControllerRead?.started_at, date != previousScan {
+        reloadShopHistory()
+        scanResults = true
+      } else if let time = store.data?.last_parked_session?.time, time != previousEmissions {
+        scanFeedback = store.data?.last_parked_session?.summary ?? "Emissions report saved."
+      } else {
+        scanFeedback = "No new scan was saved. Open Activity log for the reader’s response."
+        activityExpanded = true
+      }
     }
     .onDisappear { playback?.cancel() }
     .alert("Read OBD support while parked?", isPresented: $probe) {
@@ -344,6 +365,87 @@ struct Workbench: View {
       }.padding(20).frame(width: 420)
     }
   }
+  private var overview: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        HStack(spacing: 14) {
+          Image(systemName: "cable.connector").font(.title).foregroundStyle(.cyan)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(store.connectionLabel).font(.title2.bold())
+            if store.adapters == 0 {
+              Text("Connect DiCE to the car and your Mac.").foregroundStyle(.secondary)
+            }
+          }
+          Spacer()
+          Button("Scan car…") { controllerRead = true }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(store.busy || store.tripActive || (store.adapters != 1 && store.parkedBridge == nil) || (store.adapters ?? 0) > 1)
+        }
+        if scanStarted { ProgressView("Reading controllers…").controlSize(.small) }
+        if !scanFeedback.isEmpty { Text(scanFeedback).font(.callout).textSelection(.enabled) }
+        Divider()
+        HStack(alignment: .top, spacing: 20) {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack {
+              Text("Vehicle map").font(.headline)
+              Spacer()
+              Button("Explore") { mode = "Vehicle plan" }
+            }
+            VehiclePlan(selection: Binding(get: { selected }, set: { selected = $0; mode = "Vehicle plan" }),
+                        captures: store.data?.captures ?? [], filter: "All")
+              .frame(minHeight: 190, idealHeight: 260, maxHeight: 280)
+              .accessibilityLabel("Vehicle map. Select a controller to inspect it.")
+            Divider()
+            Text("Last controller scan").font(.headline)
+            if let read = store.lastControllerRead {
+              Text(read.started_at.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+              ForEach(Array(read.operations.enumerated()), id: \.offset) { _, op in
+                let hardware = read.replies.first(where: { $0.module == op.module })?.identification
+                if let hardware, op.module == "CEM", op.status == "replied" {
+                  Text("\(op.module) · Hardware \(hardware.hardware_part_number)").font(.callout)
+                } else {
+                  Text(op.summary).font(.callout).textSelection(.enabled)
+                }
+              }
+            } else {
+              Text("No controller scan saved yet.").foregroundStyle(.secondary)
+            }
+            Button("View modules and fault codes") { reloadShopHistory(); scanResults = true }
+              .disabled(store.data == nil)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          Divider()
+          VStack(alignment: .leading, spacing: 14) {
+            Text("Investigate a problem").font(.title3.bold())
+            TextField("Describe a symptom or ask about a reading", text: $question, axis: .vertical)
+              .textFieldStyle(.roundedBorder).lineLimit(2...4)
+            Button("Ask about my car…") { agent = true }
+            Divider()
+            actionRow("Sensor readings & tests", "waveform.path.ecg") { mode = "Sensors" }
+            actionRow("Drives & efficiency", "gauge.with.dots.needle.50percent") { mode = "Trips" }
+            actionRow("Components & wiring", "point.3.connected.trianglepath.dotted") { mode = "Components" }
+            actionRow("Service commands", "switch.2") { commands = true }
+            actionRow("Repairs", "wrench.and.screwdriver") { repairs = true }
+          }.frame(minWidth: 215, idealWidth: 275, maxWidth: 305, alignment: .leading)
+        }
+        if store.busy && !scanStarted { ProgressView().controlSize(.small) }
+        DisclosureGroup("Activity log", isExpanded: $activityExpanded) {
+          activity.frame(height: 155)
+        }
+      }.padding(20).frame(maxWidth: 1450, alignment: .leading)
+    }
+  }
+
+  private func actionRow(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack {
+        Image(systemName: icon).foregroundStyle(.cyan).frame(width: 22)
+        Text(title)
+        Spacer()
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+      }.contentShape(Rectangle())
+    }.buttonStyle(.plain)
+  }
+
   private func reloadShopHistory() {
     do {
       shopReports = try ReportArchive(settings: store.resourcePath("case-path")).shopReports()
@@ -383,6 +485,14 @@ struct Workbench: View {
       if let item = store.data?.modules.first(where: { $0.code == selected }) {
         Text(item.name).font(.headline)
         Text(item.system).foregroundStyle(.secondary)
+        if circuits.values.contains(where: { $0.module == selected }) {
+          Button("Show traced circuits") {
+            partFilter = selected
+            componentSystem = ""
+            tracedOnly = true
+            mode = "Components"
+          }
+        }
         if let pin = pins.first(where: { $0.id == selected }) {
           Text(pin.region).font(.callout)
           if let url = store.data?.wiring?.source.factoryManual {
@@ -514,6 +624,7 @@ struct Workbench: View {
     }.padding(12).background(Color.black.opacity(0.3))
   }
   private var agentTarget: String {
+    if mode == "Overview" || mode == "Trips" { return "OVERVIEW" }
     if mode == "Components" { return activePart.map { "COMPONENT:" + $0.id } ?? "OVERVIEW" }
     return selected
   }
@@ -521,7 +632,7 @@ struct Workbench: View {
     if mode == "Components", let part = activePart {
       return [part.id, part.description].filter { !$0.isEmpty }.joined(separator: " · ")
     }
-    return agentTarget
+    return agentTarget == "OVERVIEW" ? "your XC70" : agentTarget
   }
   private var agentPanel: some View {
     VStack(alignment: .leading, spacing: 12) {

@@ -1,8 +1,22 @@
 import SwiftUI
 
+struct FactoryCircuit: Decodable {
+  let name, module: String
+  let page: Int
+  let pins: [String]
+
+  static func load(beside settings: String) throws -> [String: Self] {
+    let file = URL(fileURLWithPath: settings).deletingLastPathComponent()
+      .appendingPathComponent("component-circuits.json")
+    do { return try JSONDecoder().decode([String: Self].self, from: Data(contentsOf: file)) }
+    catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [:] }
+  }
+}
+
 struct ComponentList: View {
   let parts: [CaseData.Wiring.Component]
   let selected: String?
+  var circuits: [String: FactoryCircuit] = [:]
   let systems: [String]
   @Binding var system: String
   @Binding var query: String
@@ -26,7 +40,7 @@ struct ComponentList: View {
           HStack {
             Text(part.id).font(.system(.body, design: .monospaced)).frame(
               width: 65, alignment: .leading)
-            Text(part.description.isEmpty ? "Unnamed drawing label" : part.description)
+            Text(circuits[part.id]?.name ?? (part.description.isEmpty ? "Drawing " + part.id : part.description))
             Spacer()
             if selected == part.id { Image(systemName: "checkmark").foregroundStyle(.cyan) }
           }.contentShape(Rectangle())
@@ -40,6 +54,7 @@ struct ComponentInspector: View {
   let part: CaseData.Wiring.Component
   let wiring: CaseData.Wiring
   let dossier: CaseData.ComponentCase?
+  var circuit: FactoryCircuit? = nil
   let busy: Bool
   let record: (String, String) -> Void
   let open: (SheetPage) -> Void
@@ -64,7 +79,17 @@ struct ComponentInspector: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(part.id).font(.title.bold()).foregroundStyle(.cyan)
-      Text(part.description.isEmpty ? "Unnamed drawing label" : part.description).font(.headline)
+      Text(circuit?.name ?? (part.description.isEmpty ? "Drawing " + part.id : part.description)).font(.headline)
+      if let circuit {
+        Text("Wiring to " + circuit.module).font(.headline)
+        ForEach(circuit.pins, id: \.self) { Text($0).font(.callout.monospacedDigit()) }
+        if let url = wiring.source.factoryManual {
+          Button("Open circuit drawing · p. \(circuit.page)") {
+            open(SheetPage(url: url, number: circuit.page))
+          }
+        }
+        Divider()
+      }
       Text("MY04 V70, XC70, V70R and XC90 share this manual. Equipment varies.").font(.caption)
         .foregroundStyle(.secondary)
       if let dossier {
