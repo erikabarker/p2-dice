@@ -4,11 +4,12 @@ import argparse
 import json
 import os
 import sys
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
-from p2_dice.engine import _BulkLink, _engine_session
+from p2_dice.engine import _BulkLink, _engine_session, _Session
 from p2_dice.snapshot import _collect, _pids
 
 _SIGNALS = {
@@ -89,12 +90,16 @@ def _page(frames: list[bytes], base: int, pending: bool) -> Page:
 
 
 def read_capabilities(link: _BulkLink) -> Capabilities:
+    return _discover(_engine_session(link))
+
+
+def _discover(connection: AbstractContextManager[tuple[_Session, int]]) -> Capabilities:
     report = _report()
     sources: dict[int, Source] = {}
     queried: set[int] = set()
     collected = False
     try:
-        with _engine_session(link) as (session, channel):
+        with connection as (session, channel):
             for tag, base in enumerate((0, 0x20, 0x40)):
                 key = f"{base:02X}"
                 previous = f"{base - 32:02X}"

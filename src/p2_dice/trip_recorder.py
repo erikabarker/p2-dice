@@ -63,6 +63,31 @@ _FUEL_STATES = {
 }
 
 
+def signal_payload(frames: list[bytes], width: int) -> tuple[str, bytes | None, bool]:
+    if not frames:
+        return "no_reply", None, False
+    if any(frame[3] == 0x7F for frame in frames):
+        status = (
+            "negative_response"
+            if all(frame[3] == 0x7F for frame in frames)
+            else "conflicting_reply"
+        )
+        return status, None, False
+    values: set[bytes] = set()
+    padded = False
+    for frame in frames:
+        data = frame[5:-1]
+        if width in (1, 2) and len(data) == 4 and not any(data[width:]):
+            padded = True
+            data = data[:width]
+        if len(data) != width:
+            return "invalid_length", None, padded
+        values.add(data)
+    if len(values) != 1:
+        return "conflicting_reply", None, padded
+    return "replied", values.pop(), padded
+
+
 def record_trip(
     link: _BulkLink,
     output: TextIO,
@@ -137,29 +162,14 @@ def record_trip(
                     raise TimeoutError(f"PID {pid:02X}: ECU response remains pending")
                 if rejected and not any(frame[3] == 0x41 for frame in selected):
                     raise rejected[0]
-                if not selected:
-                    return None
-                if any(frame[3] == 0x7F for frame in selected):
-                    if any(frame[3] != 0x7F for frame in selected):
-                        record["status"] = "conflicting_reply"
-                        raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
-                    record["status"] = "negative_response"
-                    return None
-                values: set[bytes] = set()
-                for frame in selected:
-                    data = frame[5:-1]
-                    if size in (1, 2) and len(data) == 4 and not any(data[size:]):
-                        record["zero_fill_bytes"] = 4 - size
-                        data = data[:size]
-                    if len(data) != size:
-                        record["status"] = "invalid_length"
-                        raise ValueError(f"PID {pid:02X} requires {size} data bytes")
-                    values.add(data)
-                if len(values) != 1:
-                    record["status"] = "conflicting_reply"
+                status, data, padded = signal_payload(selected, size)
+                record["status"] = status
+                if padded:
+                    record["zero_fill_bytes"] = 4 - size
+                if status == "invalid_length":
+                    raise ValueError(f"PID {pid:02X} requires {size} data bytes")
+                if status == "conflicting_reply":
                     raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
-                data = values.pop()
-                record["status"] = "replied"
                 return data
 
             supported: set[int] = set()

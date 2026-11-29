@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from p2_dice.lighting import Lamp
+from p2_dice.sensors import SensorReport
 
 
 def _load(path: Path) -> tuple[dict, str]:
@@ -144,6 +145,7 @@ def build_console(
     component_findings: list[dict] | None = None,
     case_observations: list[str] | None = None,
     last_parked_session: dict[str, str] | None = None,
+    sensor_evidence: list[SensorReport] | None = None,
 ) -> None:
     from p2_dice.capabilities import controller_capabilities
     from p2_dice.component_details import component_details
@@ -216,6 +218,7 @@ def build_console(
         "component_cases": details,
         "case_observations": case_observations or [],
         "last_parked_session": last_parked_session,
+        "sensor_evidence": sensor_evidence or [],
         "parts": parts or [],
         "lamp_warnings": lamp_warnings or [],
         "lighting": lighting_catalog() if lighting is None else lighting,

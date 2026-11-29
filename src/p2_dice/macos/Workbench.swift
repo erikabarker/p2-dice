@@ -102,6 +102,7 @@ struct Workbench: View {
   private var viewPicker: some View {
     Picker("Workspace", selection: $mode) {
       Text("Overview").tag("Overview")
+      Text("Sensor readings & tests").tag("Sensors")
       Text("Live readings & trips").tag("Trips")
       Text("Vehicle map").tag("Vehicle plan")
       Text("Controllers").tag("Catalog")
@@ -191,6 +192,8 @@ struct Workbench: View {
               store.run("native-lamp-warning", [warning.rawValue])
             }
             LampList(rows: lamps, selected: activeLamp?.code, filter: $lampFilter) { lampCode = $0 }
+          } else if mode == "Sensors" {
+            SensorView(store: store)
           } else if mode == "Trips" {
             TripView(store: store)
           } else {
@@ -234,6 +237,8 @@ struct Workbench: View {
                   store.run("native-prices", [part.code])
                 }
               }
+            } else if mode == "Sensors" {
+              SensorSources(reports: store.data?.sensor_evidence ?? [])
             } else if mode == "Trips" {
               TripTrend(samples: store.liveTrip.recent, metric: metric)
             } else if mode == "Components" {

@@ -41,6 +41,20 @@ struct ParkedControllerRead: Decodable {
   }
 }
 
+struct SensorEvidence: Decodable {
+  let time, status, source_file: String
+  let error: String?
+  let readings: [Reading]
+
+  struct Reading: Decodable, Identifiable {
+    let source, pid, label, unit, status: String
+    let raw: [String]?
+    let time: String?
+    let value: Double?
+    var id: String { source + pid }
+  }
+}
+
 struct CaseData: Decodable {
   struct LampWarning: Decodable { let category, label, imported_at: String }
   let lamp_warnings: [LampWarning]?
@@ -75,6 +89,7 @@ struct CaseData: Decodable {
       offers.filter { $0.pack > 0 && $0.usd > 0 }.sorted { $0.usd < $1.usd }
     }
   }
+  let sensor_evidence: [SensorEvidence]?
   let trips: [Trip]
   let fills: [Fill]
   struct Trip: Decodable {
