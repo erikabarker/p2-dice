@@ -38,6 +38,9 @@ struct ComponentInspector: View {
       Text(part.description.isEmpty ? "Unnamed drawing label" : part.description).font(.headline)
       Text("MY04 V70, XC70, V70R and XC90 share this manual. Equipment varies.").font(.caption)
         .foregroundStyle(.secondary)
+      if !part.description.isEmpty {
+        CatalogSearch(description: part.description)
+      }
       ForEach((wiring.page_catalog ?? []).filter { part.pages.contains($0.page) }) { ref in
         Divider()
         Text(ref.title.isEmpty ? "Factory reference" : ref.title)

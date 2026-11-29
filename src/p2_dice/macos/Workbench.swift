@@ -35,6 +35,10 @@ struct Workbench: View {
   @StateObject private var store = CaseStore()
   @ViewState private var selected = "ECM"
   @ViewState private var mode = "Vehicle plan"
+  @ViewState private var shoppingCode: String?
+  private var shoppingPart: CaseData.Part? {
+    store.data?.parts?.first { $0.code == shoppingCode } ?? store.data?.parts?.first
+  }
   @ViewState private var partID: String?
   @ViewState private var partFilter = ""
   private var parts: [CaseData.Wiring.Component] {
@@ -80,7 +84,8 @@ struct Workbench: View {
           Text("Trips").tag("Trips")
           Text("Lighting").tag("Lighting")
           Text("Components").tag("Components")
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 400)
+          Text("Parts").tag("Parts")
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 440)
         Button {
           agent = true
         } label: {
@@ -110,6 +115,10 @@ struct Workbench: View {
               Spacer()
               Text("Functional links · approximate locations")
             }.font(.caption).padding(.horizontal).padding(.bottom, 10)
+          } else if mode == "Parts" {
+            PartsList(rows: store.data?.parts ?? [], selected: shoppingPart?.code) {
+              shoppingCode = $0
+            }
           } else if mode == "Components" {
             ComponentList(parts: parts, selected: activePart?.id, query: $partFilter) {
               partID = $0
@@ -154,12 +163,25 @@ struct Workbench: View {
         }.frame(minWidth: 435)
         ScrollView {
           Group {
-            if mode == "Components" {
+            if mode == "Parts" {
+              if let part = shoppingPart {
+                OfferInspector(part: part, busy: store.busy) {
+                  store.run("native-prices", [part.code])
+                }
+              }
+            } else if mode == "Components" {
               if let part = activePart, let wiring = store.data?.wiring {
                 ComponentInspector(part: part, wiring: wiring) { sheet = $0 }
               }
             } else if mode == "Lighting" {
               if let lamp = activeLamp {
+                ForEach((store.data?.parts ?? []).filter { $0.applies_to.contains(lamp.code) }) {
+                  part in
+                  Button("Buying options · " + part.name) {
+                    shoppingCode = part.code
+                    mode = "Parts"
+                  }
+                }
                 LampInspector(
                   lamp: lamp, manual: store.data?.wiring?.source.factoryManual, busy: store.busy,
                   record: { store.run("native-lamp", [lamp.code, $0]) }

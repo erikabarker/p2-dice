@@ -30,6 +30,21 @@ struct CaseData: Decodable {
     let page: Int?
     let sensors, evidence: [String]
   }
+  let parts: [Part]?
+  struct Part: Decodable, Identifiable {
+    var id: String { code }
+    let code, name, fitment, search: String
+    let applies_to: [String]
+    let offers: [Offer]
+    struct Offer: Decodable {
+      let retailer, product, url, checked: String
+      let pack: Int
+      let usd: Double
+    }
+    var pricedOffers: [Offer] {
+      offers.filter { $0.pack > 0 && $0.usd > 0 }.sorted { $0.usd < $1.usd }
+    }
+  }
   let trips: [Trip]
   let fills: [Fill]
   struct Trip: Decodable {
