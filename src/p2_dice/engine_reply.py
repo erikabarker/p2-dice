@@ -1,8 +1,14 @@
+class UnrecognizedObdFrame(ValueError):
+    """A receive event contained no recognizable OBD response header."""
+
+
 def validate_obd_frame(data: bytes) -> None:
+    if len(data) in (1, 2):
+        raise UnrecognizedObdFrame(f"{len(data)}-byte frame is outside ISO 9141-2 bounds")
     if not 5 <= len(data) <= 11:
         raise ValueError(f"{len(data)}-byte frame is outside ISO 9141-2 bounds")
     if data[:2] != b"\x48\x6b":
-        raise ValueError("frame lacks the ISO 9141-2 OBD response header")
+        raise UnrecognizedObdFrame("frame lacks the ISO 9141-2 OBD response header")
     if data[-1] != sum(data[:-1]) & 0xFF:
         raise ValueError("frame checksum mismatch")
 

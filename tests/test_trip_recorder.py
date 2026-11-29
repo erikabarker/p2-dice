@@ -90,6 +90,38 @@ def test_failed_sample_keeps_rejected_event_with_its_request(close_status: int) 
     )
 
 
+@pytest.mark.parametrize("noise", [b"\xa5", b"\xa5\x00", bytes.fromhex("45 00 00 00 45")])
+def test_isolated_unrecognizable_frame_keeps_independent_speed_reply_and_next_cycle(
+    noise: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("p2_dice.trip_recorder.sleep", lambda seconds: None)
+    mixed = packet(event(noise)) + response("41 0d 64")
+    link = snapshot_script(support() + sample(speed=mixed) + sample())
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=2)
+    first, second = rows(output)[1:]
+    detail = json.loads(first["raw_json"])
+    assert first["speed_kph"] == second["speed_kph"] == "100.0"
+    assert detail["rejected_0D"] == [
+        f"OBD request 01 0d: rejected DiCE event ({len(event(noise))} bytes): {event(noise).hex(' ')}"
+    ]
+    assert len(detail["0D"]["raw_frames"]) == 1
+    assert not link.steps
+
+
+@pytest.mark.parametrize(
+    "other", [response("41 0d 64", 0x13), response("7f 01 12"), packet(event(b"\x01"))]
+)
+def test_noise_without_independent_selected_speed_fails(other: bytes) -> None:
+    mixed = packet(event(b"\xa5")) + other
+    link = snapshot_script([*support(), ("01 0d", mixed)])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="outside ISO 9141-2 bounds"):
+        record_trip(link, output, source=0x12, samples=1)
+    assert rows(output)[-1]["status"] == "error"
+    assert rows(output)[-1]["speed_kph"] == ""
+
+
 def test_records_standard_units_raw_replies_and_only_selected_source() -> None:
     mixed = response("41 0d 01", 0x13) + response("41 0d 64")
     link = snapshot_script(support() + sample(speed=mixed))

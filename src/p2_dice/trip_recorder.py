@@ -18,6 +18,7 @@ from time import monotonic, sleep
 from typing import TextIO
 
 from p2_dice.engine import _BulkLink, _engine_session
+from p2_dice.engine_reply import UnrecognizedObdFrame
 from p2_dice.snapshot import _collect, _pids
 
 COLUMNS: tuple[str, ...] = (
@@ -106,7 +107,18 @@ def record_trip(
             def query(pid: int, size: int) -> bytes | None:
                 nonlocal tag
                 request = bytes((1, pid))
-                frames, pending = _collect(session, channel, tag, request)
+                rejected: list[UnrecognizedObdFrame] = []
+                try:
+                    frames, pending = _collect(
+                        session,
+                        channel,
+                        tag,
+                        request,
+                        rejected=rejected if details["stage"] == "sample" else None,
+                    )
+                finally:
+                    if rejected:
+                        details[f"rejected_{pid:02X}"] = rejected[0].__notes__
                 tag += 1
                 record: dict[str, object] = {
                     "elapsed_s": monotonic() - started,
@@ -123,6 +135,8 @@ def record_trip(
                 if pending and (source in pending or pid in (0x20, 0x40)):
                     record["status"] = "response_pending"
                     raise TimeoutError(f"PID {pid:02X}: ECU response remains pending")
+                if rejected and not any(frame[3] == 0x41 for frame in selected):
+                    raise rejected[0]
                 if not selected:
                     return None
                 if any(frame[3] == 0x7F for frame in selected):

@@ -44,7 +44,7 @@ Mode 01 support bitmaps 00/20/40, road PIDs 0D/5E/10/0C/04 and the four fuel
 diagnostic PIDs above. The selected ECU
 must advertise a PID before it is requested. The recorder uses the existing ISO
 9141-2 initialization and filter/channel/protocol cleanup. Ctrl-C attempts that
-cleanup, flushes retained rows and exits 130. Communication errors stop recording,
+cleanup, flushes retained rows and exits 130. During a scalar sample, one 1–2 byte OBD payload or an unrecognized OBD header inside a valid DiCE receive event is kept under `rejected_<PID>` in the raw record. The recorder accepts the value only if the same query receives a valid positive reply from the selected source within its original window. A second rejected event or an unconfirmed reading stops the recording. Other communication errors stop recording,
 retain prior rows and exit 2; they do not trigger automatic reinitialization.
 
 The CSV columns are `timestamp_utc`, `elapsed_s`, `source_address`, `speed_kph`,
