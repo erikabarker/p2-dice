@@ -24,6 +24,10 @@ struct ReportArchive {
     let date, source: String
     let modules: [ModuleResult]
 
+    func result(for module: String) -> ModuleResult? {
+      modules.first { $0.module == module }
+    }
+
     func unlisted(in catalog: [String]) -> [String] {
       let listed = Set(modules.map(\.module))
       return catalog.filter { !listed.contains($0) }.sorted()
