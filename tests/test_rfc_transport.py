@@ -287,3 +287,67 @@ def test_engine_link_requires_integer_timeout(native: ModuleType) -> None:
     with native.test_link("success") as link, pytest.raises(TypeError, match="integer"):
         link.read(Convertible())
     assert native.counts() == (1, 0, 0, 1)
+
+
+def obd_frame(query: bytes, tag: int = 0) -> bytes:
+    body = (
+        bytes((0x84, 0x12, len(query) + 7, 0))
+        + tag.to_bytes(2, "little")
+        + bytes.fromhex("68 6a f1")
+        + query
+    )
+    header = bytes((0xB5, len(body) + 1, 0))
+    return header + bytes([(0x69 + sum(header)) % 256]) + body + bytes([(0x69 + sum(body)) % 256])
+
+
+@pytest.mark.parametrize(
+    ("query", "tag"),
+    [(b"\x03", 0), (b"\x07", 1), (b"\x01\x01", 2), (b"\x02\x00\x00", 3), (b"\x02\xfe\x00", 257)],
+)
+def test_preclear_link_accepts_snapshot_queries(native: ModuleType, query: bytes, tag: int) -> None:
+    with native.test_link("permitted-writes", "preclear") as link:
+        link.write(obd_frame(query, tag))
+    assert native.counts() == (1, 1, 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("operation", "query", "tag"),
+    [
+        ("preclear", b"\x04", 0),
+        ("preclear", b"\x03\x00", 0),
+        ("preclear", b"\x01\x02", 0),
+        ("preclear", b"\x02\xff\x00", 0),
+        ("preclear", b"\x02\x00\x01", 0),
+        ("preclear", b"\x02\x00\x00", 258),
+        ("stored", b"\x04", 0),
+        ("stored", b"\x07", 0),
+        ("clear", b"\x04", 1),
+        ("clear", b"\x04\x00", 0),
+        ("clear", b"\x03", 0),
+    ],
+)
+def test_transport_rejects_wrong_operation_or_shape(
+    native: ModuleType, operation: str, query: bytes, tag: int
+) -> None:
+    with (
+        native.test_link("permitted-writes", operation) as link,
+        pytest.raises(ValueError, match="Unexpected"),
+    ):
+        link.write(obd_frame(query, tag))
+    assert native.counts() == (1, 0, 0, 1)
+
+
+@pytest.mark.parametrize("scenario", ["permitted-writes", "write-error"])
+def test_clear_is_attempted_once_even_after_write_failure(
+    native: ModuleType, scenario: str
+) -> None:
+    with native.test_link(scenario, "clear") as link:
+        frame = obd_frame(b"\x04")
+        if scenario == "write-error":
+            with pytest.raises(OSError, match="OUT transfer"):
+                link.write(frame)
+        else:
+            link.write(frame)
+        with pytest.raises(ValueError, match="emissions clear"):
+            link.write(frame)
+    assert native.counts() == (1, 1, 0, 1)
