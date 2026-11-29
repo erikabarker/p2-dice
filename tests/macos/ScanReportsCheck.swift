@@ -45,9 +45,10 @@ enum ScanReportsCheck {
     precondition(reports.count == 1)
     let report = reports[0]
     precondition(report.date == "2000-01-01" && report.source == "Example service report")
-    precondition(report.modules[0].codes[0].description == "Recorded fault")
-    precondition(
-      report.modules[1].codes.isEmpty && report.unlisted(in: ["ABS", "TCM", "CEM"]) == ["ABS"])
+    let fault = report.result(for: "CEM")?.codes.first
+    precondition(fault?.code == "CEM-1234" && fault?.description == "Recorded fault")
+    precondition(report.result(for: "TCM")?.codes.isEmpty == true)
+    precondition(report.result(for: "ABS") == nil && report.unlisted(in: ["ABS", "TCM", "CEM"]) == ["ABS"])
     try Data(
       #"{"reports":[{"date":"2000-01-01","source":"Incomplete","modules":[{"module":"ABS"}]}]}"#
         .utf8

@@ -72,6 +72,8 @@ struct Workbench: View {
   @ViewState private var provider = "codex"
   @ViewState private var question = ""
   @ViewState private var agent = false
+  @ViewState private var shopReports: [ReportArchive.ShopReport] = []
+  @ViewState private var shopReportError: String?
   @ViewState private var reports = false
   @ViewState private var repairs = false
   @ViewState private var probe = false
@@ -126,7 +128,10 @@ struct Workbench: View {
             HStack {
               Text("Vehicle network").font(.title3.bold())
               Spacer()
-              Button("Scan results") { scanResults = true }.disabled(store.data == nil)
+              Button("Scan results") {
+                reloadShopHistory()
+                scanResults = true
+              }.disabled(store.data == nil)
               Picker("Network", selection: $network) {
                 ForEach(["All", "High-speed", "Low-speed"], id: \.self) { Text($0) }
               }.frame(width: 180)
@@ -272,6 +277,9 @@ struct Workbench: View {
       store.reload()
       store.startMonitor()
     }
+    .onReceive(store.$data) { data in
+      if data != nil { reloadShopHistory() }
+    }
     .onDisappear { playback?.cancel() }
     .alert("Read OBD support while parked?", isPresented: $probe) {
       Button("Cancel", role: .cancel) {}
@@ -294,7 +302,7 @@ struct Workbench: View {
     .sheet(isPresented: $agent) { agentPanel }
     .sheet(isPresented: $scanResults) {
       if let data = store.data {
-        ModuleScanResults(data: data, settings: { try store.resourcePath("case-path") })
+        ModuleScanResults(data: data, reports: shopReports, reportError: shopReportError)
       }
     }
     .sheet(isPresented: $symptomEntry) {
@@ -318,6 +326,37 @@ struct Workbench: View {
       }.padding(20).frame(width: 420)
     }
   }
+  private func reloadShopHistory() {
+    do {
+      shopReports = try ReportArchive(settings: store.resourcePath("case-path")).shopReports()
+      shopReportError = nil
+    } catch {
+      shopReports = []
+      shopReportError = error.localizedDescription
+    }
+  }
+
+  @ViewBuilder private var selectedShopHistory: some View {
+    if let shopReportError {
+      Text("Could not read the shop scan history: " + shopReportError)
+        .font(.callout).foregroundStyle(.orange)
+    } else if !shopReports.isEmpty {
+      if shopReports.allSatisfy({ $0.result(for: selected) == nil }) {
+        Text("Not listed in the archived shop scans.").font(.callout).foregroundStyle(.secondary)
+      } else {
+        ForEach(Array(shopReports.enumerated()), id: \.offset) { _, report in
+          if let row = report.result(for: selected) {
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Shop scan · " + report.date).font(.callout.bold())
+              Text(report.source).font(.caption).foregroundStyle(.secondary)
+              ShopModuleResult(row: row).font(.callout)
+            }
+          }
+        }.id(selected)
+      }
+    }
+  }
+
   private var inspector: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("CONTROLLER").font(.caption.bold()).foregroundStyle(.secondary)
@@ -341,9 +380,10 @@ struct Workbench: View {
         Text("Archived controller evidence").font(.headline)
         Text(
           evidence.isEmpty
-            ? "No named capture in this case." : evidence.map(\.summary).joined(separator: "\n")
+            ? "No named diagnostic capture." : evidence.map(\.summary).joined(separator: "\n")
         )
         .font(.callout).foregroundStyle(.secondary)
+        selectedShopHistory
         details("Documented inputs", item.reads)
         details("Factory functions", item.controls)
         details("App reads", item.capability.app_reads)

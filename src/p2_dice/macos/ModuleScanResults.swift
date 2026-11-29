@@ -1,7 +1,5 @@
 import SwiftUI
 
-private typealias ScanState<Value> = SwiftUI.State<Value>
-
 enum D2Read: String, CaseIterable {
   case cem = "cem_identification"
   case ecm = "ecm_dtcs"
@@ -82,9 +80,8 @@ extension CaseData {
 
 struct ModuleScanResults: View {
   let data: CaseData
-  let settings: () throws -> String
-  @ScanState private var reports: [ReportArchive.ShopReport] = []
-  @ScanState private var reportError: String?
+  let reports: [ReportArchive.ShopReport]
+  let reportError: String?
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -163,15 +160,6 @@ struct ModuleScanResults: View {
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       }
     }.padding().frame(minWidth: 520, idealWidth: 650, minHeight: 360, idealHeight: 550)
-      .onAppear {
-        do {
-          reports = try ReportArchive(settings: settings()).shopReports()
-          reportError = nil
-        } catch {
-          reports = []
-          reportError = error.localizedDescription
-        }
-      }
   }
 
   private func shopReport(_ report: ReportArchive.ShopReport) -> some View {
@@ -179,18 +167,7 @@ struct ModuleScanResults: View {
       Text(report.source).bold()
       Text(report.date).font(.caption).foregroundStyle(.secondary)
       ForEach(Array(report.modules.enumerated()), id: \.offset) { _, row in
-        if row.codes.isEmpty {
-          Text(row.module + " · 0 codes reported")
-        } else {
-          DisclosureGroup(
-            "\(row.module) · \(row.codes.count) " + (row.codes.count == 1 ? "code" : "codes")
-          ) {
-            ForEach(Array(row.codes.enumerated()), id: \.offset) { _, fault in
-              Text(fault.code + " · " + fault.description).frame(
-                maxWidth: .infinity, alignment: .leading)
-            }
-          }
-        }
+        ShopModuleResult(row: row)
       }
       let unlisted = report.unlisted(in: data.modules.map(\.code))
       if !unlisted.isEmpty {
@@ -218,6 +195,25 @@ struct ModuleScanResults: View {
           Text(records.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
         }
       }.padding(.leading, 8)
+    }
+  }
+}
+
+struct ShopModuleResult: View {
+  let row: ReportArchive.ShopReport.ModuleResult
+
+  var body: some View {
+    if row.codes.isEmpty {
+      Text(row.module + " · 0 codes reported")
+    } else {
+      DisclosureGroup(
+        "\(row.module) · \(row.codes.count) " + (row.codes.count == 1 ? "code" : "codes")
+      ) {
+        ForEach(Array(row.codes.enumerated()), id: \.offset) { _, fault in
+          Text(fault.code + " · " + fault.description).frame(
+            maxWidth: .infinity, alignment: .leading)
+        }
+      }
     }
   }
 }
