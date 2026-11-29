@@ -4,6 +4,15 @@ import Foundation
 struct ParkedBridgeCheck {
   @MainActor static func main() async throws {
     let store = CaseStore()
+    store.adapters = 1
+    store.recognizedVehicle = .noReply
+    store.sessionStatus = "Reading emissions data…"
+    precondition(store.connectionLabel == store.sessionStatus)
+    store.recognizedVehicle = .matched
+    store.sessionStatus = "Read failed"
+    precondition(store.connectionLabel == "Read failed")
+    store.sessionStatus = ""
+    precondition(store.connectionLabel == "This XC70 · VIN confirmed")
     store.armed = false
     store.reload()
     precondition(store.parkedBridge != nil && store.events.isEmpty && store.lastControllerRead == nil)
