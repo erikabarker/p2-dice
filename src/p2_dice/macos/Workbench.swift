@@ -115,6 +115,9 @@ struct Workbench: View {
               partID = $0
             }
           } else if mode == "Lighting" {
+            DashPhotoPanel(warnings: store.data?.lamp_warnings ?? [], busy: store.busy) { warning in
+              store.run("native-lamp-warning", [warning.rawValue])
+            }
             LampList(rows: lamps, selected: activeLamp?.code, filter: $lampFilter) { lampCode = $0 }
           } else if mode == "Trips" {
             TripView(data: store.data)

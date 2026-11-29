@@ -21,6 +21,8 @@ struct Module: Decodable, Identifiable {
 }
 
 struct CaseData: Decodable {
+  struct LampWarning: Decodable { let category, label, imported_at: String }
+  let lamp_warnings: [LampWarning]?
   let lighting: [Lamp]?
   struct Lamp: Decodable, Identifiable {
     var id: String { code }
