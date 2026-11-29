@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_engine import _RELEASE, ScriptedLink
+from test_engine import _RELEASE, ScriptedLink, event, packet
 from test_snapshot import response, snapshot_script
 
 from p2_dice.trip_recorder import main, record_trip
@@ -37,6 +37,23 @@ def sample(*, fuel: bool = True, speed: bytes | None = None) -> list[tuple[str, 
 
 def rows(output: io.StringIO) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(output.getvalue())))
+
+
+@pytest.mark.parametrize("close_status", [0, 1])
+def test_failed_sample_keeps_rejected_event_with_its_request(close_status: int) -> None:
+    rejected = event(b"\xa5")
+    link = snapshot_script([*support(fuel=False), ("01 0d", packet(rejected))])
+    link.steps[-1] = (b"\x51", packet(bytes((0x51, close_status))))
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="outside ISO 9141-2 bounds"):
+        record_trip(link, output, source=0x12, samples=1)
+    failure = rows(output)[-1]
+    assert failure["status"] == "error"
+    assert failure["speed_kph"] == ""
+    assert (
+        f"OBD request 01 0d: rejected DiCE event ({len(rejected)} bytes): {rejected.hex(' ')}"
+        in json.loads(failure["raw_json"])["notes"]
+    )
 
 
 def test_records_standard_units_raw_replies_and_only_selected_source() -> None:
