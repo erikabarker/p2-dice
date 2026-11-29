@@ -1,0 +1,187 @@
+"""Record fixed standard Mode 01 signals; never derive fuel from airflow.
+
+PID units/scales: https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979
+Queries are sequential. A row is a polling cycle, not simultaneous measurements;
+raw_json retains each query's host completion time, status and validated replies.
+"""
+
+import argparse
+import csv
+import json
+import math
+import os
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from time import monotonic, sleep
+from typing import TextIO
+
+from p2_dice.engine import _BulkLink, _engine_session
+from p2_dice.snapshot import _collect, _pids
+
+COLUMNS: tuple[str, ...] = (
+    "timestamp_utc",
+    "elapsed_s",
+    "source_address",
+    "speed_kph",
+    "fuel_rate_lph",
+    "maf_gps",
+    "rpm",
+    "load_pct",
+    "status",
+    "raw_json",
+)
+_SIGNALS = (
+    (0x0D, "speed_kph", 1, 1.0),
+    (0x5E, "fuel_rate_lph", 2, 0.05),
+    (0x10, "maf_gps", 2, 0.01),
+    (0x0C, "rpm", 2, 0.25),
+    (0x04, "load_pct", 1, 100 / 255),
+)
+
+
+def record_trip(
+    link: _BulkLink, output: TextIO, *, source: int, samples: int = 60, interval: float = 1.0
+) -> None:
+    if not 0 <= source <= 255 or source == 0xF1:
+        raise ValueError("source must be an ECU byte address other than tester 0xF1")
+    if not 1 <= samples <= 10000 or not math.isfinite(interval) or not 1 <= interval <= 60:
+        raise ValueError("samples must be 1..10000 and interval 1..60 seconds")
+    writer = csv.DictWriter(output, fieldnames=COLUMNS)
+    writer.writeheader()
+    output.flush()
+    started = monotonic()
+    details: dict[str, object] = {}
+
+    def row(status: str, values: dict[str, float]) -> None:
+        writer.writerow(
+            {
+                "timestamp_utc": datetime.now(UTC).isoformat(),
+                "elapsed_s": monotonic() - started,
+                "source_address": f"0x{source:02X}",
+                "status": status,
+                "raw_json": json.dumps(details, separators=(",", ":")),
+                **values,
+            }
+        )
+        output.flush()
+
+    try:
+        with _engine_session(link) as (session, channel):
+            tag = 0
+
+            def query(pid: int, size: int) -> bytes | None:
+                nonlocal tag
+                request = bytes((1, pid))
+                frames, pending = _collect(session, channel, tag, request)
+                tag += 1
+                record: dict[str, object] = {
+                    "elapsed_s": monotonic() - started,
+                    "request": request.hex(" "),
+                    "raw_frames": [frame.hex(" ") for frame in frames],
+                    "status": "no_reply",
+                }
+                details[f"{pid:02X}"] = record
+                selected = [
+                    frame
+                    for frame in frames
+                    if frame[2] == source and not (frame[3] == 0x7F and frame[5] == 0x78)
+                ]
+                if source in pending:
+                    record["status"] = "response_pending"
+                    return None
+                if not selected:
+                    return None
+                if any(frame[3] == 0x7F for frame in selected):
+                    record["status"] = "negative_response"
+                    return None
+                values = {frame[5:-1] for frame in selected}
+                if len(values) != 1:
+                    raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
+                data = values.pop()
+                if len(data) != size:
+                    raise ValueError(f"PID {pid:02X} requires {size} data bytes")
+                record["status"] = "replied"
+                return data
+
+            supported: set[int] = set()
+            details["stage"] = "support"
+            for base in (0, 0x20, 0x40):
+                if base and base not in supported:
+                    break
+                bitmap = query(base, 4)
+                if bitmap is None:
+                    raise ValueError(f"No supported-PID bitmap from selected ECU for {base:02X}")
+                supported.update(_pids(base, bitmap))
+            row("support", {})
+            for index in range(samples):
+                sample_started = monotonic()
+                details = {"stage": "sample"}
+                values: dict[str, float] = {}
+                for pid, name, size, factor in _SIGNALS:
+                    if pid not in supported:
+                        details[f"{pid:02X}"] = {"status": "unsupported"}
+                        continue
+                    data = query(pid, size)
+                    if data is not None:
+                        values[name] = int.from_bytes(data, "big") * factor
+                row("ok" if {"speed_kph", "fuel_rate_lph"} <= values.keys() else "partial", values)
+                if index + 1 < samples:
+                    sleep(max(0, interval - (monotonic() - sample_started)))
+    except (OSError, ValueError, KeyboardInterrupt) as error:
+        details["error"] = str(error)
+        details["notes"] = getattr(error, "__notes__", [])
+        row("interrupted" if isinstance(error, KeyboardInterrupt) else "error", {})
+        raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Record fixed read-only OBD signals to a new CSV.")
+    parser.add_argument(
+        "output", type=Path, help="new private CSV path; existing files are preserved"
+    )
+    parser.add_argument(
+        "--source",
+        required=True,
+        type=lambda text: int(text, 0),
+        help="selected ECU address, e.g. 0x12",
+    )
+    parser.add_argument("--samples", type=int, default=60)
+    parser.add_argument(
+        "--interval", type=float, default=1.0, help="minimum polling-cycle interval in seconds"
+    )
+    args = parser.parse_args(argv)
+    if not 0 <= args.source <= 255 or args.source == 0xF1:
+        parser.error("--source must be an ECU byte address other than tester 0xF1")
+    if (
+        not 1 <= args.samples <= 10000
+        or not math.isfinite(args.interval)
+        or not 1 <= args.interval <= 60
+    ):
+        parser.error("--samples must be 1..10000 and --interval 1..60 seconds")
+    try:
+        from p2_dice._iokit import trip_link
+
+        with (
+            trip_link() as link,
+            os.fdopen(
+                os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+                "w",
+                newline="",
+                encoding="utf-8",
+            ) as output,
+        ):
+            record_trip(
+                link, output, source=args.source, samples=args.samples, interval=args.interval
+            )
+    except KeyboardInterrupt:
+        print("Trip recording interrupted; existing rows retained.", file=sys.stderr)
+        return 130
+    except (ImportError, OSError, ValueError) as error:
+        print(f"Trip recording incomplete: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

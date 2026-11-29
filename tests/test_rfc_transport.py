@@ -351,3 +351,19 @@ def test_clear_is_attempted_once_even_after_write_failure(
         with pytest.raises(ValueError, match="emissions clear"):
             link.write(frame)
     assert native.counts() == (1, 1, 0, 1)
+
+
+def test_trip_transport_accepts_only_the_fixed_standard_pid_set(native: ModuleType) -> None:
+    allowed = {0x00, 0x20, 0x40, 0x04, 0x0C, 0x0D, 0x10, 0x5E}
+    with native.test_link("permitted-writes", "trip") as link:
+        for pid in range(256):
+            frame = obd_frame(bytes((1, pid)), 0xFFFF)
+            if pid in allowed:
+                link.write(frame)
+            else:
+                with pytest.raises(ValueError, match="trip recording"):
+                    link.write(frame)
+        for query in (b"\x04", b"\x08", b"\x03", b"\x22\x00", b"\x01\x0d\x00"):
+            with pytest.raises(ValueError, match="trip recording"):
+                link.write(obd_frame(query))
+    assert native.counts() == (1, len(allowed), 0, 1)
