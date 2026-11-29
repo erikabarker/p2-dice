@@ -128,7 +128,7 @@ static ULONG release_interface(void *self) {
     return 0;
 }
 
-static PyObject *test_link(PyObject *self, PyObject *name) {
+static PyObject *test_link(PyObject *self, PyObject *args) {
     static IOUSBInterfaceInterface182 table = {
         .GetConfigurationValue = config, .GetInterfaceNumber = number,
         .GetAlternateSetting = alternate, .GetNumEndpoints = endpoints,
@@ -137,11 +137,13 @@ static PyObject *test_link(PyObject *self, PyObject *name) {
         .Release = release_interface
     };
     static IOUSBInterfaceInterface182 *interface = &table;
-    scenario = PyUnicode_AsUTF8(name);
-    if (!scenario)
+    const char *operation = "stored";
+    if (!PyArg_ParseTuple(args, "s|s", &scenario, &operation))
         return NULL;
+    EngineOperation kind = strcmp(operation, "preclear") == 0 ? PRECLEAR_READ :
+                           strcmp(operation, "clear") == 0 ? CLEAR_EMISSIONS : STORED_READ;
     opens = closes = reads = writes = interface_releases = 0;
-    return engine_link_from_interface(&interface);
+    return engine_link_from_interface(&interface, kind);
 }
 
 static PyObject *reference_releases(PyObject *self, PyObject *args) {
@@ -329,7 +331,7 @@ static PyMethodDef fake_methods[] = {
     {"activate_and_exchange", activate_and_exchange, METH_O, NULL},
     {"device_calls", device_calls, METH_NOARGS, NULL},
     {"test_restore", test_restore, METH_O, NULL},
-    {"test_link", test_link, METH_O, NULL},
+    {"test_link", test_link, METH_VARARGS, NULL},
     {"reference_releases", reference_releases, METH_NOARGS, NULL},
     {"simulate", simulate, METH_O, NULL}, {"counts", counts, METH_NOARGS, NULL}, {NULL}
 };

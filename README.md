@@ -1,6 +1,6 @@
 # p2-dice
 
-A macOS command-line tool for inspecting the USB interfaces exposed by a Volvo DiCE diagnostic adapter. The vehicle under study is a 2004 Volvo XC70 on the P2 platform.
+A macOS command-line tool for Volvo DiCE diagnostics. It can inspect the adapter, capture generic ISO 9141-2 emissions data and, through a separate explicit command, clear emissions codes. The vehicle under study is a 2004 Volvo XC70 on the P2 platform.
 
 ## Inspect an adapter
 
@@ -26,6 +26,12 @@ The command selects a single matching adapter and checks its active USB configur
 
 The experimental command is `uv run --locked p2-dice read-stored-codes`. Connect one powered DiCE over USB to a parked ISO 9141-2 vehicle with the ignition on and engine off. The command asks for stored emissions codes once and reports the first validated reply and its source address. A successful response can contain zero codes. Silence, invalid data and an incomplete transaction produce an error. Additional replies, pending codes, freeze frames and other Volvo modules fall outside this command's coverage.
 
+## Save and clear emissions data
+
+`uv run --locked p2-dice emissions-snapshot` reads stored and pending emissions codes, monitor readiness, and available freeze-frame data. With the car parked, ignition on and engine off, save the JSON output privately before clearing anything. The report identifies missing responses and data the car does not support.
+
+`uv run --locked p2-dice clear-emissions-codes` sends one standard emissions clear. It clears the emissions fault memory and associated freeze-frame data, and the readiness monitors will have to run again. The ECU chooses which entries are erased. A positive reply identifies the responding ECU. Run a fresh emissions snapshot afterward to check the result. If the clear command reports a communication error, read back the codes before deciding what to do next.
+
 ## Import a saved engine capture
 
 `uv run --locked p2-dice import-engine-capture PATH` decodes the JSON log written by the separate Windows engine reader, which ran the official J2534 driver. It reads the file offline and opens no device. The command reports the generic stored (mode 03) and pending (mode 07) emission codes. Each reply keeps its source address, host time, adapter timestamp and raw frame. It validates every received frame's ISO 9141-2 header, length and checksum.
@@ -43,6 +49,7 @@ Each mode has one status. `replied` with an empty `dtcs` list means the module c
 | Read adapter firmware version | The native macOS command is unimplemented. |
 | Decode a saved Windows ISO 9141-2 engine-code capture | One real capture decoded offline. Its result matched the separately saved baseline. |
 | Read a vehicle ECU natively from macOS | On one P2 vehicle, the CLI completed a live ISO 9141-2 stored-code request, validated the ECU reply and received all four cleanup acknowledgements. |
+| Capture emissions data, clear emissions codes and verify by reading again | On one parked P2 vehicle, the Mac retrieved stored and pending codes, readiness and recorded fault conditions. A separate service 04 transaction received a positive reply. A fresh read verified zero stored and pending codes and a change in monitor readiness. |
 
 The USB device release field (`bcdDevice`) is vendor-defined. Reporting that field does not establish the installed DiCE firmware version. The inventory reads USB descriptors without opening a vehicle-network channel.
 

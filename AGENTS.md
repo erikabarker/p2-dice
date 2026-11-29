@@ -1,6 +1,7 @@
 # p2-dice
 
-The project researches read-only DiCE diagnostics for Volvo P2 on macOS. Use
+The project develops DiCE diagnostics for Volvo P2 on macOS. The emissions clear
+has its own command and single-send transport. Keep snapshot operations read-only. Use
 Python 3.13 and the locked uv project environment. The CLI lives in
 `src/p2_dice/`, and the test suite lives in `tests/`.
 

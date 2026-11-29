@@ -444,9 +444,13 @@ static PyObject *rfc_version_reply(PyObject *self, PyObject *args) {
     return reply;
 }
 
+typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS } EngineOperation;
+
 typedef struct {
     PyObject_HEAD
     USBInterface usb;
+    EngineOperation operation;
+    bool clear_attempted;
     USBDevice restore;
     UInt8 input, output;
 } EngineLink;
@@ -521,7 +525,28 @@ static PyObject *link_read(EngineLink *self, PyObject *arg) {
     return PyBytes_FromStringAndSize((const char *)packet, size);
 }
 
-static bool engine_request(const UInt8 *frame, Py_ssize_t size) {
+static bool obd_request(EngineLink *link, const UInt8 *body, Py_ssize_t length) {
+    static const UInt8 tester_header[] = {0x68, 0x6a, 0xf1};
+    if (length < 10 || length > 12 || body[2] != length - 2 || body[3] ||
+        memcmp(body + 6, tester_header, sizeof(tester_header)) != 0)
+        return false;
+    unsigned tag = body[4] | (unsigned)body[5] << 8;
+    UInt8 service = body[9];
+    if (link->operation == STORED_READ)
+        return length == 10 && service == 3 && tag == 0;
+    if (link->operation == CLEAR_EMISSIONS)
+        return length == 10 && service == 4 && tag == 0 && !link->clear_attempted;
+    if (tag > 257)
+        return false;
+    switch (service) {
+        case 3: case 7: return length == 10;
+        case 1: return length == 11 && body[10] == 1;
+        case 2: return length == 12 && body[10] <= 0xfe && body[11] == 0;
+    }
+    return false;
+}
+
+static bool engine_request(EngineLink *link, const UInt8 *frame, Py_ssize_t size) {
     if (size < 6 || size > 32 || frame[0] != 0xb5 ||
         ((unsigned)frame[1] | (unsigned)frame[2] << 8) != size - 4 ||
         frame[3] != (UInt8)(0x69 + frame[0] + frame[1] + frame[2]))
@@ -562,11 +587,8 @@ static bool engine_request(const UInt8 *frame, Py_ssize_t size) {
             return length == 3;
         case 0x86:
             return length == 3 && body[2] == 0x33;
-        case 0x84: {
-            static const UInt8 stored_codes[] = {0x68, 0x6a, 0xf1, 0x03};
-            return length == 10 && body[2] == 8 && body[3] == 0 && !body[4] && !body[5] &&
-                   memcmp(body + 6, stored_codes, sizeof(stored_codes)) == 0;
-        }
+        case 0x84:
+            return obd_request(link, body, length);
     }
     return false;
 }
@@ -578,8 +600,13 @@ static PyObject *link_write(EngineLink *self, PyObject *frame) {
     Py_ssize_t size;
     if (PyBytes_AsStringAndSize(frame, &data, &size) < 0)
         return NULL;
-    if (!engine_request((const UInt8 *)data, size))
-        return PyErr_Format(PyExc_ValueError, "Unexpected frame for stored-code read");
+    if (!engine_request(self, (const UInt8 *)data, size))
+        return PyErr_Format(PyExc_ValueError, "Unexpected frame for %s",
+                            self->operation == STORED_READ ? "stored-code read" :
+                            self->operation == PRECLEAR_READ ? "pre-clear capture" : "emissions clear");
+    // An unsuccessful USB completion can still mean the ECU received the request.
+    if (self->operation == CLEAR_EMISSIONS && (UInt8)data[4] == 0x84)
+        self->clear_attempted = true;
     IOReturn status = (*self->usb)->WritePipeTO(
         self->usb, self->output, data, (UInt32)size, 1000, 1000);
     if (status == kIOReturnTimeout || status == kIOUSBTransactionTimeout)
@@ -606,7 +633,7 @@ static PyTypeObject link_type = {
     .tp_methods = link_methods,
 };
 
-static PyObject *engine_link_from_interface(USBInterface usb) {
+static PyObject *engine_link_from_interface(USBInterface usb, EngineOperation operation) {
     UInt8 input = 0, output = 0;
     if (!claim_interface(usb, &input, &output)) {
         (*usb)->Release(usb);
@@ -619,16 +646,18 @@ static PyObject *engine_link_from_interface(USBInterface usb) {
         return NULL;
     }
     link->usb = usb;
+    link->operation = operation;
+    link->clear_attempted = false;
     link->restore = NULL;
     link->input = input;
     link->output = output;
     return (PyObject *)link;
 }
 
-static PyObject *engine_link(PyObject *self, PyObject *args) {
+static PyObject *open_engine_link(EngineOperation operation) {
     USBDevice restore = NULL;
     USBInterface usb = lookup_interface(&restore);
-    PyObject *link = usb ? engine_link_from_interface(usb) : NULL;
+    PyObject *link = usb ? engine_link_from_interface(usb, operation) : NULL;
     if (link)
         ((EngineLink *)link)->restore = restore;
     else
@@ -636,7 +665,21 @@ static PyObject *engine_link(PyObject *self, PyObject *args) {
     return link;
 }
 
+static PyObject *engine_link(PyObject *self, PyObject *args) {
+    return open_engine_link(STORED_READ);
+}
+
+static PyObject *preclear_link(PyObject *self, PyObject *args) {
+    return open_engine_link(PRECLEAR_READ);
+}
+
+static PyObject *clear_emissions_link(PyObject *self, PyObject *args) {
+    return open_engine_link(CLEAR_EMISSIONS);
+}
+
 static PyMethodDef methods[] = {
+    {"preclear_link", preclear_link, METH_NOARGS, "Claim a DiCE interface for pre-clear readings."},
+    {"clear_emissions_link", clear_emissions_link, METH_NOARGS, "Claim a DiCE interface for one emissions clear."},
     {"engine_link", engine_link, METH_NOARGS, "Claim one DiCE interface for engine diagnostics."},
     {"devices", devices, METH_NOARGS, "Read cached descriptors for matching DiCE adapters."},
     {"rfc_version_reply", rfc_version_reply, METH_NOARGS, "Read exactly one DiCE RFC version reply."},

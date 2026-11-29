@@ -20,8 +20,8 @@ def dtc_slots(data: bytes, mode: int) -> list[str]:
     return codes
 
 
-def decode_stored_event(body: bytes, channel: int) -> tuple[int, list[str]] | None:
-    """Read a stored-code response from a checksummed DiCE event body."""
+def decode_iso9141_data(body: bytes, channel: int) -> bytes | None:
+    """Extract the complete OBD frame from a checksummed DiCE receive event."""
     if body[:1] != b"\x85":
         return None
     if len(body) < 12:
@@ -35,8 +35,15 @@ def decode_stored_event(body: bytes, channel: int) -> tuple[int, list[str]] | No
         raise ValueError("invalid ISO 9141 event payload length")
     data = body[12 : 12 + size]
     validate_obd_frame(data)
-    if len(data) == 7 and data[3:5] == b"\x7f\x03":
-        raise ValueError(f"negative response 0x{data[5]:02X} from 0x{data[2]:02X}")
     if data[2] == 0xF1:
         raise ValueError("response has tester source address")
+    return data
+
+
+def decode_stored_event(body: bytes, channel: int) -> tuple[int, list[str]] | None:
+    data = decode_iso9141_data(body, channel)
+    if data is None:
+        return None
+    if len(data) == 7 and data[3:5] == b"\x7f\x03":
+        raise ValueError(f"negative response 0x{data[5]:02X} from 0x{data[2]:02X}")
     return data[2], dtc_slots(data, 3)
