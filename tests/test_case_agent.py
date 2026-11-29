@@ -144,7 +144,8 @@ def test_only_one_explicit_question_uses_native_client_without_key_fallback(
     ):
         monkeypatch.setenv(key, "synthetic-only")
     assert (
-        ask(case, client, "ECM", "Why is P0456 stored? $(printf data)") == "Answer from local dummy"
+        ask(case, client, "ECM", "Why is P0456 stored with miles / gallons? $(printf data)")
+        == "Answer from local dummy"
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(calls) == 2
@@ -241,3 +242,14 @@ def test_private_or_empty_question_never_starts_a_client(
     monkeypatch.setattr("subprocess.run", forbidden)
     with pytest.raises(ValueError, match="short question"):
         ask(case, "codex", "overview", question)
+
+
+@pytest.mark.parametrize(("module", "count"), [("CEM", 1), ("ECM", 16), ("overview", 17)])
+def test_matching_import_count_includes_older_selected_module(
+    case: Path, module: str, count: int
+) -> None:
+    cache = case.parent / "dashboard-data.json"
+    data = json.loads(cache.read_text())
+    data["captures"] = [{"module": "CEM"}, *[{"module": "ECM"} for _ in range(16)]]
+    cache.write_text(json.dumps(data))
+    assert build_context(case, module)["matching_imported_reads"] == count

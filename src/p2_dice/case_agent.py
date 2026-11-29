@@ -17,7 +17,7 @@ from p2_dice.modules import MODULES
 _MODULES = {module["code"]: module for module in MODULES}
 _PRIVATE = re.compile(
     r"(?i)\b[A-HJ-NPR-Z0-9]{17}\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}"
-    r"|(?<!\w)(?:/|~[/\\]|[a-z]:\\)|\bsk-[a-z0-9_-]{10,}|\bBearer\s+\S+"
+    r"|(?<!\w)(?:/(?=\S)|~[/\\]|[a-z]:\\)|\bsk-[a-z0-9_-]{10,}|\bBearer\s+\S+"
     r"|\b[0-9a-f]{2}(?:[ :,-]+[0-9a-f]{2}){3,}\b"
 )
 _SYSTEM = (
@@ -202,7 +202,7 @@ def build_context(settings: Path, module: str) -> dict:
             isinstance(row, dict)
             and row.get("module") in _MODULES
             and (module == "OVERVIEW" or row.get("module") == module)
-            for row in captures[-16:]
+            for row in captures
         )
     if module in ("ECM", "OVERVIEW"):
         sessions = data.get("sessions", [])
