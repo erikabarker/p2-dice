@@ -32,6 +32,19 @@ def test_case_reopens_mixed_trace_once_and_keeps_failed_import_out(tmp_path: Pat
     assert len(list(archive.glob("*.trace"))) == 1
 
 
+def test_relative_case_paths_and_native_archive_match_export(tmp_path: Path) -> None:
+    root = tmp_path / "private-case"
+    root.mkdir()
+    settings = root / "workbench-case.json"
+    settings.write_text(json.dumps({"archive": "scans"}))
+    page, status = refresh(settings, "refresh")
+    native = root / "dashboard-data.json"
+    assert status == 0
+    assert (root / "scans").is_dir()
+    assert json.loads(native.read_text()) == embedded(page)
+    assert native.stat().st_mode & 0o077 == 0
+
+
 def test_empty_probe_does_not_erase_previous_source_evidence(tmp_path: Path) -> None:
     case = tmp_path / "case.json"
     archive = tmp_path / "captures"
