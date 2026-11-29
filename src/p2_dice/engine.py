@@ -1,5 +1,7 @@
 """One ISO 9141 stored-code read on the observed DiCE RFC protocol."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from math import ceil
 from time import monotonic
 from typing import Protocol
@@ -15,6 +17,10 @@ class _BulkLink(Protocol):
 
 def _checksum(data: bytes | bytearray) -> int:
     return (0x69 + sum(data)) & 0xFF
+
+
+class _ReadTimeout(TimeoutError):
+    """The bulk IN transfer completed its idle wait."""
 
 
 class _Session:
@@ -51,7 +57,7 @@ class _Session:
             try:
                 chunk = self.link.read(ceil(remaining * 1000))
             except TimeoutError as error:
-                raise TimeoutError(f"{stage}: USB read timed out") from error
+                raise _ReadTimeout(f"{stage}: USB read timed out") from error
             if len(chunk) > 512:
                 raise ValueError("Unexpected DiCE bulk packet size")
             buf.extend(chunk)
@@ -73,16 +79,31 @@ class _Session:
             return reply
         raise TimeoutError(f"No acknowledgement for DiCE command 0x{body[0]:02x}")
 
-    def stored(self, channel: int) -> tuple[int, list[str]]:
+    def require_quiet(self, stage: str) -> None:
         if self.buffer:
-            raise ValueError("DiCE data buffered before Mode 03 request")
+            raise ValueError(f"DiCE data buffered before {stage}")
         try:
             queued = self.link.read(20)
         except TimeoutError:
             pass
         else:
             self.buffer.extend(queued)
-            raise ValueError("DiCE IN endpoint was active before Mode 03 request")
+            raise ValueError(f"DiCE IN endpoint was active before {stage}")
+
+    @staticmethod
+    def confirmed(event: bytes, channel: int, tag: int) -> bool:
+        if len(event) < 8 or event[0] != 0x85 or event[6] != channel or not event[7] & 4:
+            return False
+        if len(event) != 12 or event[2:4] != b"\x0a\x00":
+            raise ValueError("Malformed ISO 9141 transmit confirmation")
+        if int.from_bytes(event[4:6], "little") != tag:
+            return False
+        if event[1]:
+            raise OSError(f"DiCE transmission returned status 0x{event[1]:02x}")
+        return True
+
+    def stored(self, channel: int) -> tuple[int, list[str]]:
+        self.require_quiet("Mode 03 request")
         # A freshly allocated channel starts at tag zero. This is its only transmission.
         deadline = monotonic() + 3.0
         self.send(bytes((0x84, channel)) + bytes.fromhex("08 00 00 00 68 6a f1 03"))
@@ -90,13 +111,7 @@ class _Session:
         result = None
         for _ in range(64):
             event = self.frame(deadline, "Waiting for Mode 03 confirmation and ECU reply")
-            if len(event) >= 8 and event[0] == 0x85 and event[6] == channel and event[7] & 4:
-                if len(event) != 12 or event[2:4] != b"\x0a\x00":
-                    raise ValueError("Malformed ISO 9141 transmit confirmation")
-                if event[4:6] != b"\0\0":
-                    continue
-                if event[1]:
-                    raise OSError(f"DiCE transmission returned status 0x{event[1]:02x}")
+            if self.confirmed(event, channel, 0):
                 confirmed = True
             else:
                 decoded = decode_stored_event(event, channel)
@@ -107,8 +122,8 @@ class _Session:
         raise TimeoutError("Missing transmit confirmation or stored-code reply")
 
 
-def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
-    """Return the first confirmed Mode 03 response as ECU source and stored codes."""
+@contextmanager
+def _engine_session(link: _BulkLink) -> Iterator[tuple[_Session, int]]:
     session = _Session(link)
     open_attempted = start_attempted = False
     channel = filter_id = None
@@ -141,7 +156,7 @@ def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
             raise OSError("DiCE has no ISO 9141 transmit capacity")
         filter_id = session.command(bytes((0x3B, channel, 1)) + bytes(24), 3)[2]
         session.command(bytes((0x86, channel, 0x33)), 5, timeout=6.0)
-        return session.stored(channel)
+        yield session, channel
 
     except BaseException as error:
         primary = error
@@ -161,3 +176,9 @@ def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
             if isinstance(primary, (ValueError, OSError)):
                 raise type(primary)(f"{primary}. {details}") from primary
             primary.add_note(details)
+
+
+def read_stored_codes(link: _BulkLink) -> tuple[int, list[str]]:
+    """Return the first confirmed Mode 03 response as ECU source and stored codes."""
+    with _engine_session(link) as (session, channel):
+        return session.stored(channel)
