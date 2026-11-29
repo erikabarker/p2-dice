@@ -231,7 +231,7 @@ static bool select_rfc_configuration(USBDevice device) {
     return false;
 }
 
-static bool ensure_rfc_configuration(USBDevice device) {
+static bool ensure_rfc_configuration(USBDevice device, USBDevice *restore) {
     UInt8 active;
     IOReturn status = (*device)->GetConfiguration(device, &active);
     if (status != kIOReturnSuccess) {
@@ -248,8 +248,15 @@ static bool ensure_rfc_configuration(USBDevice device) {
         status = (*device)->GetConfiguration(device, &active);
         if (status != kIOReturnSuccess)
             io_error("Rechecking active USB configuration", status);
-        else if (active == 0 && select_rfc_configuration(device))
+        else if (active == 0 && select_rfc_configuration(device)) {
+            if (restore) {
+                // Retain the non-seizing device open only when we changed configuration.
+                (*device)->AddRef(device);
+                *restore = device;
+                return true;
+            }
             active = 1;
+        }
         status = (*device)->USBDeviceClose(device);
         if (status != kIOReturnSuccess && !PyErr_Occurred())
             io_error("Closing DiCE USB device", status);
@@ -263,8 +270,8 @@ static bool ensure_rfc_configuration(USBDevice device) {
     return true;
 }
 
-static io_iterator_t active_interfaces(USBDevice device) {
-    if (!ensure_rfc_configuration(device))
+static io_iterator_t active_interfaces(USBDevice device, USBDevice *restore) {
+    if (!ensure_rfc_configuration(device, restore))
         return IO_OBJECT_NULL;
     IOUSBFindInterfaceRequest request = {
         kIOUSBFindInterfaceDontCare, kIOUSBFindInterfaceDontCare, kIOUSBFindInterfaceDontCare, 0
@@ -280,7 +287,7 @@ static io_iterator_t active_interfaces(USBDevice device) {
     return iter;
 }
 
-static io_service_t rfc_interface(void) {
+static io_service_t rfc_interface(USBDevice *restore) {
     io_iterator_t devices = device_iterator();
     if (!devices) {
         if (!PyErr_Occurred())
@@ -295,7 +302,7 @@ static io_service_t rfc_interface(void) {
     IOObjectRelease(device);
     if (!usb)
         return IO_OBJECT_NULL;
-    io_iterator_t interfaces = active_interfaces(usb);
+    io_iterator_t interfaces = active_interfaces(usb, restore);
     (*usb)->Release(usb);
     IODestroyPlugInInterface(plugin);
     return interfaces ? unique_match(interfaces, is_interface_zero, "active DiCE interface 0") : IO_OBJECT_NULL;
@@ -377,17 +384,26 @@ static PyObject *exchange_rfc_version(USBInterface usb, UInt8 input, UInt8 outpu
     return PyBytes_FromStringAndSize((const char *)reply, (Py_ssize_t)used);
 }
 
-static PyObject *read_from_interface(USBInterface usb) {
+static bool claim_interface(USBInterface usb, UInt8 *input, UInt8 *output) {
     if (!check_interface(usb))
-        return NULL;
+        return false;
     IOReturn status = (*usb)->USBInterfaceOpen(usb);
-    if (status != kIOReturnSuccess)
-        return io_error("Opening DiCE interface without seizing it", status);
+    if (status != kIOReturnSuccess) {
+        io_error("Opening DiCE interface without seizing it", status);
+        return false;
+    }
+    if (check_interface(usb) && find_rfc_pipes(usb, input, output))
+        return true;
+    (*usb)->USBInterfaceClose(usb);
+    return false;
+}
+
+static PyObject *read_from_interface(USBInterface usb) {
     UInt8 input = 0, output = 0;
-    PyObject *reply = NULL;
-    if (check_interface(usb) && find_rfc_pipes(usb, &input, &output))
-        reply = exchange_rfc_version(usb, input, output);
-    status = (*usb)->USBInterfaceClose(usb);
+    if (!claim_interface(usb, &input, &output))
+        return NULL;
+    PyObject *reply = exchange_rfc_version(usb, input, output);
+    IOReturn status = (*usb)->USBInterfaceClose(usb);
     if (status != kIOReturnSuccess && reply) {
         Py_DECREF(reply);
         return io_error("Closing DiCE interface", status);
@@ -395,34 +411,233 @@ static PyObject *read_from_interface(USBInterface usb) {
     return reply;
 }
 
-static PyObject *rfc_version_reply(PyObject *self, PyObject *args) {
-    io_service_t service = rfc_interface();
+static USBInterface lookup_interface(USBDevice *restore) {
+    io_service_t service = rfc_interface(restore);
     if (!service)
         return NULL;
     IOCFPlugInInterface **plugin = NULL;
     SInt32 score;
     IOReturn status = IOCreatePlugInInterfaceForService(
         service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plugin, &score);
+    IOObjectRelease(service);
     if (status != kIOReturnSuccess) {
-        IOObjectRelease(service);
-        return io_error("Creating USB interface plug-in", status);
+        io_error("Creating USB interface plug-in", status);
+        return NULL;
     }
     USBInterface usb = NULL;
     HRESULT query = (*plugin)->QueryInterface(
         plugin, CFUUIDGetUUIDBytes(kIOUSBInterfaceInterfaceID182), (LPVOID *)&usb);
-    PyObject *result = NULL;
-    if (query == S_OK && usb) {
-        result = read_from_interface(usb);
-        (*usb)->Release(usb);
-    } else {
-        io_error("Querying USB interface", query);
-    }
     IODestroyPlugInInterface(plugin);
-    IOObjectRelease(service);
-    return result;
+    if (query != S_OK || !usb) {
+        io_error("Querying USB interface", query);
+        return NULL;
+    }
+    return usb;
+}
+
+static PyObject *rfc_version_reply(PyObject *self, PyObject *args) {
+    USBInterface usb = lookup_interface(NULL);
+    if (!usb)
+        return NULL;
+    PyObject *reply = read_from_interface(usb);
+    (*usb)->Release(usb);
+    return reply;
+}
+
+typedef struct {
+    PyObject_HEAD
+    USBInterface usb;
+    USBDevice restore;
+    UInt8 input, output;
+} EngineLink;
+
+static IOReturn restore_configuration(USBDevice device) {
+    if (!device)
+        return kIOReturnSuccess;
+    IOReturn status = (*device)->SetConfiguration(device, 0);
+    IOReturn closed = (*device)->USBDeviceClose(device);
+    (*device)->Release(device);
+    return status != kIOReturnSuccess ? status : closed;
+}
+
+static IOReturn release_link(EngineLink *self) {
+    if (!self->usb)
+        return kIOReturnSuccess;
+    USBInterface usb = self->usb;
+    self->usb = NULL;
+    IOReturn status = (*usb)->USBInterfaceClose(usb);
+    (*usb)->Release(usb);
+    IOReturn restored = restore_configuration(self->restore);
+    self->restore = NULL;
+    return status == kIOReturnSuccess ? restored : status;
+}
+
+static void link_dealloc(EngineLink *self) {
+    release_link(self);
+    PyObject_Del(self);
+}
+
+static bool link_is_open(EngineLink *self) {
+    if (self->usb)
+        return true;
+    PyErr_SetString(PyExc_ValueError, "DiCE engine link is closed");
+    return false;
+}
+
+static PyObject *link_enter(EngineLink *self, PyObject *args) {
+    if (!link_is_open(self))
+        return NULL;
+    return Py_NewRef((PyObject *)self);
+}
+
+static PyObject *link_exit(EngineLink *self, PyObject *args) {
+    PyObject *exception_type, *exception, *traceback;
+    if (!PyArg_UnpackTuple(args, "__exit__", 3, 3, &exception_type, &exception, &traceback))
+        return NULL;
+    IOReturn status = release_link(self);
+    if (status != kIOReturnSuccess && exception_type == Py_None)
+        return io_error("Closing DiCE engine link", status);
+    Py_RETURN_NONE;
+}
+
+static PyObject *link_read(EngineLink *self, PyObject *arg) {
+    if (!link_is_open(self))
+        return NULL;
+    long timeout = PyLong_AsLong(arg);
+    if (PyErr_Occurred())
+        return NULL;
+    if (timeout <= 0 || (unsigned long)timeout > UINT32_MAX)
+        return PyErr_Format(PyExc_ValueError, "timeout_ms must be a positive 32-bit integer");
+    UInt8 packet[512];
+    UInt32 size = sizeof(packet);
+    IOReturn status = (*self->usb)->ReadPipeTO(
+        self->usb, self->input, packet, &size, (UInt32)timeout, (UInt32)timeout);
+    if (status == kIOReturnTimeout || status == kIOUSBTransactionTimeout)
+        return PyErr_Format(PyExc_TimeoutError, "DiCE engine IN transfer timed out");
+    if (status != kIOReturnSuccess)
+        return io_error("DiCE engine IN transfer", status);
+    if (size > sizeof(packet))
+        return PyErr_Format(PyExc_OSError, "Invalid DiCE engine IN transfer length");
+    return PyBytes_FromStringAndSize((const char *)packet, size);
+}
+
+static bool engine_request(const UInt8 *frame, Py_ssize_t size) {
+    if (size < 6 || size > 32 || frame[0] != 0xb5 ||
+        ((unsigned)frame[1] | (unsigned)frame[2] << 8) != size - 4 ||
+        frame[3] != (UInt8)(0x69 + frame[0] + frame[1] + frame[2]))
+        return false;
+    UInt8 sum = 0x69;
+    for (Py_ssize_t i = 4; i < size - 1; i++)
+        sum += frame[i];
+    if (sum != frame[size - 1])
+        return false;
+
+    const UInt8 *body = frame + 4;
+    Py_ssize_t length = size - 5;
+    switch (body[0]) {
+        case 0x00: case 0x50: case 0x51:
+            return length == 1;
+        case 0x30:
+            return length == 2 && body[1] == 0;
+        case 0x31: case 0x32: case 0x33: case 0x37:
+            return length == 2;
+        case 0x34:
+            if (length != 7 || body[5] || body[6])
+                return false;
+            switch (body[2]) {
+                case 0:
+                    return body[3] == 0xa0 && body[4] == 0x28;
+                case 1: case 2: case 4:
+                    return body[3] == 1 && body[4] == 0;
+                case 0x1a:
+                    return body[3] == 0 && body[4] == 0;
+            }
+            return false;
+        case 0x3b: {
+            static const UInt8 zero_filter[24] = {0};
+            return length == 27 && body[2] == 1 &&
+                   memcmp(body + 3, zero_filter, sizeof(zero_filter)) == 0;
+        }
+        case 0x3c:
+            return length == 3;
+        case 0x86:
+            return length == 3 && body[2] == 0x33;
+        case 0x84: {
+            static const UInt8 stored_codes[] = {0x68, 0x6a, 0xf1, 0x03};
+            return length == 10 && body[2] == 8 && body[3] == 0 && !body[4] && !body[5] &&
+                   memcmp(body + 6, stored_codes, sizeof(stored_codes)) == 0;
+        }
+    }
+    return false;
+}
+
+static PyObject *link_write(EngineLink *self, PyObject *frame) {
+    if (!link_is_open(self))
+        return NULL;
+    char *data;
+    Py_ssize_t size;
+    if (PyBytes_AsStringAndSize(frame, &data, &size) < 0)
+        return NULL;
+    if (!engine_request((const UInt8 *)data, size))
+        return PyErr_Format(PyExc_ValueError, "Unexpected frame for stored-code read");
+    IOReturn status = (*self->usb)->WritePipeTO(
+        self->usb, self->output, data, (UInt32)size, 1000, 1000);
+    if (status == kIOReturnTimeout || status == kIOUSBTransactionTimeout)
+        return PyErr_Format(PyExc_TimeoutError, "DiCE engine OUT transfer timed out");
+    if (status != kIOReturnSuccess)
+        return io_error("DiCE engine OUT transfer", status);
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef link_methods[] = {
+    {"__enter__", (PyCFunction)link_enter, METH_NOARGS, NULL},
+    {"__exit__", (PyCFunction)link_exit, METH_VARARGS, NULL},
+    {"read", (PyCFunction)link_read, METH_O, NULL},
+    {"write", (PyCFunction)link_write, METH_O, NULL},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyTypeObject link_type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "p2_dice._iokit._EngineLink",
+    .tp_basicsize = sizeof(EngineLink),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_dealloc = (destructor)link_dealloc,
+    .tp_methods = link_methods,
+};
+
+static PyObject *engine_link_from_interface(USBInterface usb) {
+    UInt8 input = 0, output = 0;
+    if (!claim_interface(usb, &input, &output)) {
+        (*usb)->Release(usb);
+        return NULL;
+    }
+    EngineLink *link = PyObject_New(EngineLink, &link_type);
+    if (!link) {
+        (*usb)->USBInterfaceClose(usb);
+        (*usb)->Release(usb);
+        return NULL;
+    }
+    link->usb = usb;
+    link->restore = NULL;
+    link->input = input;
+    link->output = output;
+    return (PyObject *)link;
+}
+
+static PyObject *engine_link(PyObject *self, PyObject *args) {
+    USBDevice restore = NULL;
+    USBInterface usb = lookup_interface(&restore);
+    PyObject *link = usb ? engine_link_from_interface(usb) : NULL;
+    if (link)
+        ((EngineLink *)link)->restore = restore;
+    else
+        restore_configuration(restore);
+    return link;
 }
 
 static PyMethodDef methods[] = {
+    {"engine_link", engine_link, METH_NOARGS, "Claim one DiCE interface for engine diagnostics."},
     {"devices", devices, METH_NOARGS, "Read cached descriptors for matching DiCE adapters."},
     {"rfc_version_reply", rfc_version_reply, METH_NOARGS, "Read exactly one DiCE RFC version reply."},
     {NULL, NULL, 0, NULL}
@@ -433,5 +648,7 @@ static struct PyModuleDef module = {
 };
 
 PyMODINIT_FUNC PyInit__iokit(void) {
+    if (PyType_Ready(&link_type) < 0)
+        return NULL;
     return PyModule_Create(&module);
 }

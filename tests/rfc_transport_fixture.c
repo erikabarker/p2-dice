@@ -23,6 +23,7 @@ static kern_return_t release_service(io_object_t service);
 static const char *scenario;
 static unsigned int opens, closes, writes, reads;
 static uint64_t now;
+static unsigned interface_releases;
 
 static bool scenario_is(const char *name) {
     return strcmp(scenario, name) == 0;
@@ -41,7 +42,7 @@ static IOReturn open_interface(void *self) {
 
 static IOReturn close_interface(void *self) {
     closes++;
-    return kIOReturnSuccess;
+    return scenario_is("link-close-error") ? kIOReturnError : kIOReturnSuccess;
 }
 
 static IOReturn config(void *self, UInt8 *value) {
@@ -80,6 +81,8 @@ static IOReturn write_pipe(void *self, UInt8 pipe, void *buffer, UInt32 size,
                            UInt32 no_data, UInt32 completion) {
     const uint8_t expected[] = {0xb5, 0x02, 0x00, 0x20, 0x00, 0x69};
     writes++;
+    if (scenario_is("permitted-writes"))
+        return pipe == 1 && no_data == 1000 && completion == 1000 ? kIOReturnSuccess : kIOReturnError;
     if (pipe != 1 || size != sizeof(expected) || memcmp(buffer, expected, sizeof(expected)) ||
         !no_data || !completion || no_data > 1000 || completion > 1000)
         return kIOReturnBadArgument;
@@ -92,6 +95,8 @@ static IOReturn read_pipe(void *self, UInt8 pipe, void *buffer, UInt32 *size,
     reads++;
     if (pipe != 2 || *size != 512 || !no_data || !completion || no_data > 2000 || completion > 2000)
         return kIOReturnBadArgument;
+    if (scenario_is("link-timeout"))
+        return kIOUSBTransactionTimeout;
     if (scenario_is("read-error"))
         return kIOReturnError;
     if (scenario_is("empty")) {
@@ -116,6 +121,31 @@ static PyObject *exchange(void) {
     };
     IOUSBInterfaceInterface182 *interface = &table;
     return read_from_interface(&interface);
+}
+
+static ULONG release_interface(void *self) {
+    interface_releases++;
+    return 0;
+}
+
+static PyObject *test_link(PyObject *self, PyObject *name) {
+    static IOUSBInterfaceInterface182 table = {
+        .GetConfigurationValue = config, .GetInterfaceNumber = number,
+        .GetAlternateSetting = alternate, .GetNumEndpoints = endpoints,
+        .USBInterfaceOpen = open_interface, .USBInterfaceClose = close_interface,
+        .GetPipeProperties = properties, .WritePipeTO = write_pipe, .ReadPipeTO = read_pipe,
+        .Release = release_interface
+    };
+    static IOUSBInterfaceInterface182 *interface = &table;
+    scenario = PyUnicode_AsUTF8(name);
+    if (!scenario)
+        return NULL;
+    opens = closes = reads = writes = interface_releases = 0;
+    return engine_link_from_interface(&interface);
+}
+
+static PyObject *reference_releases(PyObject *self, PyObject *args) {
+    return PyLong_FromUnsignedLong(interface_releases);
 }
 
 static PyObject *simulate(PyObject *self, PyObject *name) {
@@ -177,6 +207,10 @@ static IOReturn config_descriptor(void *self, UInt8 index, IOUSBConfigurationDes
 }
 
 static IOReturn set_config(void *self, UInt8 value) {
+    if (!value) {
+        record("restore");
+        return kIOReturnSuccess;
+    }
     record("set");
     return value != 1 || scenario_is("selection-error") ? kIOReturnBadArgument : kIOReturnSuccess;
 }
@@ -187,6 +221,38 @@ static IOReturn interface_iterator(void *self, IOUSBFindInterfaceRequest *req, i
         return kIOReturnBadArgument;
     *iter = scenario_is("no-iterator") ? IO_OBJECT_NULL : 4;
     return kIOReturnSuccess;
+}
+
+static ULONG retain_device(void *self) {
+    record("retain");
+    return 2;
+}
+
+static ULONG release_device(void *self) {
+    record("release");
+    return 1;
+}
+
+static PyObject *test_restore(PyObject *self, PyObject *name) {
+    scenario = PyUnicode_AsUTF8(name);
+    if (!scenario)
+        return NULL;
+    Py_XSETREF(calls, PyList_New(0));
+    if (!calls)
+        return NULL;
+    IOUSBDeviceInterface table = {
+        .GetConfiguration = device_config, .USBDeviceOpen = device_open, .USBDeviceClose = device_close,
+        .GetNumberOfConfigurations = config_count, .GetConfigurationDescriptorPtr = config_descriptor,
+        .SetConfiguration = set_config, .CreateInterfaceIterator = interface_iterator,
+        .AddRef = retain_device, .Release = release_device
+    };
+    IOUSBDeviceInterface *device = &table;
+    USBDevice restore = NULL;
+    io_iterator_t iter = active_interfaces(&device, &restore);
+    restore_configuration(restore);
+    if (!iter)
+        return NULL;
+    return Py_NewRef(calls);
 }
 
 static PyObject *activate_and_exchange(PyObject *self, PyObject *name) {
@@ -204,7 +270,7 @@ static PyObject *activate_and_exchange(PyObject *self, PyObject *name) {
         .SetConfiguration = set_config, .CreateInterfaceIterator = interface_iterator,
     };
     IOUSBDeviceInterface *device = &table;
-    if (!active_interfaces(&device))
+    if (!active_interfaces(&device, NULL))
         return NULL;
     return exchange();
 }
@@ -262,11 +328,16 @@ static PyMethodDef fake_methods[] = {
     {"select_service", select_service, METH_O, NULL}, {"release_counts", release_counts, METH_NOARGS, NULL},
     {"activate_and_exchange", activate_and_exchange, METH_O, NULL},
     {"device_calls", device_calls, METH_NOARGS, NULL},
+    {"test_restore", test_restore, METH_O, NULL},
+    {"test_link", test_link, METH_O, NULL},
+    {"reference_releases", reference_releases, METH_NOARGS, NULL},
     {"simulate", simulate, METH_O, NULL}, {"counts", counts, METH_NOARGS, NULL}, {NULL}
 };
 static struct PyModuleDef fake_module = {
     PyModuleDef_HEAD_INIT, .m_name = "_rfc_fixture", .m_size = -1, .m_methods = fake_methods
 };
 PyMODINIT_FUNC PyInit__rfc_fixture(void) {
+    if (PyType_Ready(&link_type) < 0)
+        return NULL;
     return PyModule_Create(&fake_module);
 }
