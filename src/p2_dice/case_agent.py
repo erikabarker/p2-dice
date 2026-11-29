@@ -31,6 +31,8 @@ _SYSTEM = (
     "Shared drawing pages do not establish a direct wire connection. "
     "For components, explain what evidence distinguishes inspect, repair and replace; "
     "do not infer pinouts, installed variant or command support from index labels alone. "
+    "Use an owner repair brief, when supplied, to address priorities and DIY versus shop scope. "
+    "Its links are references only; linked files have not been loaded. "
     "State missing evidence and cite supplied public references when useful. Be concise."
 )
 _CODEX_CONFIG = (
@@ -389,6 +391,36 @@ def _component_context(data: dict, selection: str) -> dict:
     return result
 
 
+def _owner_brief(settings: Path) -> dict | None:
+    case = _json(settings)
+    value = case.get("agent_brief")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError("agent_brief must name a case-relative Markdown file")
+    base = settings.resolve().parent
+    relative = Path(value)
+    path = (base / relative).resolve()
+    if relative.is_absolute() or not path.is_relative_to(base) or path.suffix.lower() != ".md":
+        raise ValueError("agent_brief must name a Markdown file inside the case directory")
+    try:
+        with path.open(encoding="utf-8") as stream:
+            text = stream.read(4097)
+    except (OSError, UnicodeError) as error:
+        raise ValueError("The configured owner repair brief could not be read as UTF-8") from error
+    if not text.strip():
+        raise ValueError("The configured owner repair brief is empty")
+    if _PRIVATE.search(text) or "\0" in text:
+        raise ValueError(
+            "Owner repair brief must omit VINs, emails, absolute paths, keys and packet dumps"
+        )
+    encoded = text.encode("utf-8")
+    return {
+        "text": encoded[:4096].decode("utf-8", errors="ignore"),
+        "truncated": len(encoded) > 4096,
+    }
+
+
 def build_context(settings: Path, module: str) -> dict:
     module = module.upper()
     if module != "OVERVIEW" and module not in _MODULES and not module.startswith("COMPONENT:"):
@@ -405,6 +437,9 @@ def build_context(settings: Path, module: str) -> dict:
         "reference": "MY2004 XC70/P2; documented equipment is not an installed inventory",
         "selection": module,
     }
+    brief = _owner_brief(settings)
+    if brief is not None:
+        context["owner_repair_brief"] = brief
     if module.startswith("COMPONENT:"):
         context["component_reference"] = _component_context(data, module)
         return context
@@ -593,7 +628,12 @@ def ask(settings: Path, client: str, module: str, question: str) -> str:
             text = answer.read_text() if client == "codex" else result.stdout
             if not text.strip() or len(text) > 65536:
                 raise ValueError("Client returned an empty or oversized answer")
-            return text.strip()
+            notice = (
+                "Owner repair brief limited to 4 KiB; remaining text was not shared.\n\n"
+                if context.get("owner_repair_brief", {}).get("truncated")
+                else ""
+            )
+            return notice + text.strip()
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError("Native client did not complete; no automatic retry was made") from error
 

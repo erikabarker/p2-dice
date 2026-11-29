@@ -466,7 +466,7 @@ struct Workbench: View {
         Text("Claude").tag("claude")
       }.pickerStyle(.segmented)
       Text(
-        "Sending shares your question and selected case context with the external provider and uses your signed-in plan."
+        "Sending shares your question, selected case context and optional owner repair brief with the external provider and uses your signed-in plan."
       ).font(.caption)
         .foregroundStyle(.secondary)
       TextEditor(text: $question).frame(height: 85).border(.secondary.opacity(0.3))

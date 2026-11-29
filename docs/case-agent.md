@@ -12,7 +12,7 @@ goes to stdout. Sanitized errors go to stderr, with exit 2; interruption exits 1
 There is no background agent, automatic send/retry, login flow or direct model API.
 Tests use local dummy executables and never send a question to either service.
 
-The bridge reads only the adjacent `dashboard-data.json` canonical cache. Reopen
+By default the bridge reads the adjacent `dashboard-data.json` canonical cache. Reopen
 the local case first to refresh it. It sends selected public module facts and
 compact aggregates. ECM/overview context includes up to three saved snapshots,
 allowlisted P-codes, MIL and readiness in order. Responder labels are anonymous
@@ -60,3 +60,25 @@ markers; final successful replies supersede interim pending for the same respond
 
 Claude inherits the existing USER identity because its native subscription lookup
 requires it on macOS. Its value is never included in case context or printed.
+
+
+## Optional owner repair brief
+
+Set `"agent_brief": "Repair decision brief.md"` in private case settings to include
+that owner-approved UTF-8 Markdown text on each explicitly submitted question.
+The path must be relative and stay inside the case directory, including symlink
+resolution. It is not included in the outgoing context. No brief is read or sent
+when the key is absent/null; other settings fields are not forwarded.
+
+The brief can explain repair priorities, evidence labels, actual observations and
+DIY versus shop scope. It receives the same obvious VIN/email/absolute-path/key/
+packet checks as questions, without a personal-name classifier. Use human evidence
+labels rather than private absolute paths; linked files are not read. Keep the
+brief outside the public repository. The optional brief is an explicit exception
+to the default aggregate-only context, not an import of arbitrary case strings.
+
+At most 4 KiB of UTF-8 text is shared as `owner_repair_brief.text`, with a
+`truncated` boolean. If clipped, the returned answer begins with a fixed notice
+that the remaining text was not shared. The existing 16 KiB total prompt limit
+still applies. The native Agent panel discloses this optional sharing; account,
+subscription, tool restrictions and one-question behavior remain unchanged.

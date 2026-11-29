@@ -101,6 +101,7 @@ else:
 
 def test_context_keeps_ordered_fault_history_and_drops_private_fields(case: Path) -> None:
     context = build_context(case, "overview")
+    assert "owner_repair_brief" not in context
     first, second = context["anonymous_obd_history"]
     assert first["responders"][0]["stored"]["codes"] == ["P0456"]
     assert second["responders"][0]["stored"]["codes"] == []
@@ -352,3 +353,126 @@ def test_interim_pending_is_superseded_only_for_its_responder(
     sources = build_context(case, "overview")["anonymous_obd_history"][0]["responders"]
     assert sources[0]["stored"]["status"] == expected
     assert sources[1]["stored"]["status"] == "response_pending"
+
+
+def enable_brief(case: Path, text: str, name: str = "Repair decision brief.md") -> Path:
+    settings = json.loads(case.read_text())
+    settings["agent_brief"] = name
+    case.write_text(json.dumps(settings))
+    path = case.parent / name
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize("selection", ["overview", "ECM", "CCM"])
+def test_owner_brief_reaches_selected_context_without_other_private_settings(
+    case: Path, selection: str
+) -> None:
+    text = "Prioritize S1 observed oil leak. DIY: inspection. Shop: verify P1 before replacement."
+    path = enable_brief(case, text)
+    context = build_context(case, selection)
+    assert context["owner_repair_brief"] == {"text": text, "truncated": False}
+    assert str(path) not in json.dumps(context)
+    assert "PRIVATE_CANARY" not in json.dumps(context)
+
+
+@pytest.mark.parametrize("client", ["codex", "claude"])
+def test_submitted_question_sends_owner_brief_once_through_each_client(
+    case: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str
+) -> None:
+    auth = (
+        "Logged in using ChatGPT"
+        if client == "codex"
+        else {
+            "loggedIn": True,
+            "authMethod": "claude.ai",
+            "apiProvider": "firstParty",
+            "subscriptionType": "max",
+            "apiKeySource": None,
+        }
+    )
+    log = dummy(tmp_path, monkeypatch, client, auth)
+    text = "S1 saved shop observation; prefer DIY inspection and obtain a quote before shop work."
+    enable_brief(case, text)
+    assert (
+        ask(case, client, "overview", "What should I inspect first?") == "Answer from local dummy"
+    )
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(calls) == 2
+    payload = json.loads(calls[1]["prompt"].split("\n", 1)[1])
+    assert payload["context"]["owner_repair_brief"]["text"] == text
+    assert calls[0]["prompt"] == ""
+
+
+def test_unicode_brief_is_bounded_and_clipping_is_disclosed_in_answer(
+    case: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = dummy(tmp_path, monkeypatch, "codex", "Logged in using ChatGPT")
+    enable_brief(case, "Inspect S1. " + "é" * 3000)
+    context = build_context(case, "overview")["owner_repair_brief"]
+    assert context["truncated"] is True
+    assert len(context["text"].encode("utf-8")) <= 4096
+    answer = ask(case, "codex", "overview", "What should I inspect?")
+    assert answer.startswith("Owner repair brief limited to 4 KiB;")
+    assert answer.endswith("Answer from local dummy")
+    assert len(log.read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize("value", ["../outside.md", "/private/outside.md", "notes.txt", 4, ""])
+def test_invalid_brief_path_is_refused_before_starting_client(
+    case: Path, monkeypatch: pytest.MonkeyPatch, value: object
+) -> None:
+    settings = json.loads(case.read_text())
+    settings["agent_brief"] = value
+    case.write_text(json.dumps(settings))
+    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: pytest.fail("Client started"))
+    with pytest.raises(ValueError, match="agent_brief"):
+        ask(case, "codex", "overview", "What should I inspect?")
+
+
+def test_symlink_cannot_include_a_brief_from_outside_case(case: Path, tmp_path: Path) -> None:
+    nested = tmp_path / "case"
+    nested.mkdir()
+    settings = nested / "case.json"
+    settings.write_text(json.dumps({"agent_brief": "brief.md"}))
+    (nested / "dashboard-data.json").write_text((case.parent / "dashboard-data.json").read_text())
+    outside = tmp_path / "outside.md"
+    outside.write_text("Outside private record")
+    (nested / "brief.md").symlink_to(outside)
+    with pytest.raises(ValueError, match="inside the case"):
+        build_context(settings, "overview")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["VIN 1ZZZZZZZ2Y1234567", "read /private/owner/data", "a@example.org", "48 6b 12 41 00", ""],
+)
+def test_private_or_empty_brief_is_refused_without_starting_client(
+    case: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    enable_brief(case, text)
+    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: pytest.fail("Client started"))
+    with pytest.raises(ValueError, match="repair brief"):
+        ask(case, "codex", "overview", "What should I inspect?")
+
+
+def test_missing_brief_error_does_not_expose_local_path(case: Path) -> None:
+    path = enable_brief(case, "Observation")
+    path.unlink()
+    with pytest.raises(ValueError, match="could not be read") as error:
+        build_context(case, "overview")
+    assert "could not be read" in str(error.value)
+    assert str(path) not in str(error.value)
+
+
+def test_owner_brief_is_also_present_for_an_indexed_component(case: Path) -> None:
+    cache = case.parent / "dashboard-data.json"
+    data = json.loads(cache.read_text())
+    data["wiring"] = {"components": [{"designation": "7/42", "description": "Pressure sensor"}]}
+    cache.write_text(json.dumps(data))
+    text = "Inspect P1 before deciding DIY versus a shop repair."
+    enable_brief(case, text)
+    context = build_context(case, "COMPONENT:7/42")
+    assert context["owner_repair_brief"]["text"] == text
+    assert context["component_reference"]["designation"] == "7/42"
+    assert "anonymous_obd_history" not in context
