@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from p2_dice.engine_reply import dtc_slots, validate_obd_frame
+
 # SAE J1979 modes 03 and 07 report stored and pending emission DTCs.
 MODES = {3: "stored", 7: "pending"}
 # Fixed by the Windows engine reader: it records nothing else between Open and Close.
@@ -141,36 +143,23 @@ def _read(entry: dict, status: int, active: tuple[int, Query] | None, errors: li
         return
     if rx_status != 0:
         raise ValueError(f"unsupported RxStatus 0x{rx_status:x}")
-    # ISO 9141-2: three header bytes, one to seven data bytes, one checksum byte.
-    if not 5 <= len(data) <= 11:
-        raise ValueError(f"{len(data)}-byte frame is outside ISO 9141-2 bounds")
-    if data[:2] != b"\x48\x6b":
-        raise ValueError("frame lacks the ISO 9141-2 OBD response header")
-    if data[-1] != sum(data[:-1]) & 0xFF:
-        raise ValueError("frame checksum mismatch")
+    validate_obd_frame(data)
     if not active:
         return
     mode, query = active
     if len(data) == 7 and data[3:5] == bytes([0x7F, mode]):
         errors.append(f"negative response 0x{data[5]:02X} from 0x{data[2]:02X}")
         return
-    if data[3] != mode + 0x40:
-        raise ValueError(f"mode {mode:02x} request answered by service {data[3]:02x}")
-    if len(data) != 11:
-        raise ValueError(f"mode {mode:02x} reply must carry three DTC slots")
+    codes = dtc_slots(data, mode)
     query.responses.append(
         Response(
             source_address=f"0x{data[2]:02X}",
             host_time=_field(entry, "Time", str),
             adapter_timestamp=_field(entry, "Timestamp", int),
             raw_hex=_field(entry, "Hex", str),
-            dtcs=[_dtc(data[i : i + 2]) for i in range(4, 10, 2) if data[i : i + 2] != b"\0\0"],
+            dtcs=codes,
         )
     )
-
-
-def _dtc(pair: bytes) -> str:
-    return f"{'PCBU'[pair[0] >> 6]}{pair[0] >> 4 & 3}{pair[0] & 0xF:X}{pair[1]:02X}"
 
 
 def _bytes(entry: dict) -> bytes:
