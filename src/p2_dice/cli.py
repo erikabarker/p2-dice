@@ -72,6 +72,39 @@ def read_stored_codes() -> int:
     return 0
 
 
+def emissions_snapshot() -> int:
+    from p2_dice._iokit import preclear_link
+    from p2_dice.snapshot import read_snapshot
+
+    with preclear_link() as link:
+        result = read_snapshot(link)
+    result["time"] = datetime.now().astimezone().isoformat()
+    print(json.dumps(result, indent=2))
+    if result["status"] == "partial":
+        print("Incomplete emissions snapshot; see individual query results.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def emissions_clear() -> int:
+    from p2_dice._iokit import clear_emissions_link
+    from p2_dice.emissions_clear import clear_emissions_codes
+
+    with clear_emissions_link() as link:
+        source = clear_emissions_codes(link)
+    print(
+        json.dumps(
+            {
+                "time": datetime.now().astimezone().isoformat(),
+                "operation": "clear emissions codes",
+                "acknowledged_by": f"0x{source:02X}",
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def inventory() -> int:
     from p2_dice._iokit import devices
 
@@ -104,6 +137,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("inventory", help="list DiCE USB descriptors")
     commands.add_parser("rfc-version", help="read the adapter RFC version")
     commands.add_parser("read-stored-codes", help="read the first stored emissions-code reply")
+    commands.add_parser("emissions-snapshot", help="read codes, readiness and freeze-frame data")
+    commands.add_parser(
+        "clear-emissions-codes",
+        help="clear emissions codes and freeze-frame data and reset emissions monitor readiness",
+    )
     capture = commands.add_parser(
         "import-engine-capture", help="decode DTCs from a saved Windows engine-reader log"
     )
@@ -113,6 +151,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "import-engine-capture":
         return import_engine_capture(args.path)
     try:
+        if args.command == "emissions-snapshot":
+            return emissions_snapshot()
+        if args.command == "clear-emissions-codes":
+            return emissions_clear()
         if args.command == "read-stored-codes":
             return read_stored_codes()
         return rfc_version() if args.command == "rfc-version" else inventory()
@@ -121,4 +163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "The native IOKit extension is required. Build and run p2-dice on macOS.",
             file=sys.stderr,
         )
+        return 2
+    except (OSError, ValueError) as error:
+        print(f"{args.command} incomplete: {error}", file=sys.stderr)
         return 2
