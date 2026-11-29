@@ -35,6 +35,14 @@ struct Workbench: View {
   @StateObject private var store = CaseStore()
   @ViewState private var selected = "ECM"
   @ViewState private var mode = "Vehicle plan"
+  @ViewState private var partID: String?
+  @ViewState private var partFilter = ""
+  private var parts: [CaseData.Wiring.Component] {
+    (store.data?.wiring?.components ?? []).filter { $0.matches(partFilter) }
+  }
+  private var activePart: CaseData.Wiring.Component? {
+    parts.first { $0.id == partID } ?? parts.first
+  }
   @ViewState private var lampCode: String?
   @ViewState private var lampFilter = ""
   private var lamps: [CaseData.Lamp] {
@@ -71,7 +79,8 @@ struct Workbench: View {
           Text("Catalog").tag("Catalog")
           Text("Trips").tag("Trips")
           Text("Lighting").tag("Lighting")
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 320)
+          Text("Components").tag("Components")
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 400)
         Button {
           agent = true
         } label: {
@@ -101,6 +110,10 @@ struct Workbench: View {
               Spacer()
               Text("Functional links · approximate locations")
             }.font(.caption).padding(.horizontal).padding(.bottom, 10)
+          } else if mode == "Components" {
+            ComponentList(parts: parts, selected: activePart?.id, query: $partFilter) {
+              partID = $0
+            }
           } else if mode == "Lighting" {
             LampList(rows: lamps, selected: activeLamp?.code, filter: $lampFilter) { lampCode = $0 }
           } else if mode == "Trips" {
@@ -138,7 +151,11 @@ struct Workbench: View {
         }.frame(minWidth: 435)
         ScrollView {
           Group {
-            if mode == "Lighting" {
+            if mode == "Components" {
+              if let part = activePart, let wiring = store.data?.wiring {
+                ComponentInspector(part: part, wiring: wiring) { sheet = $0 }
+              }
+            } else if mode == "Lighting" {
               if let lamp = activeLamp {
                 LampInspector(
                   lamp: lamp, manual: store.data?.wiring?.source.factoryManual, busy: store.busy,

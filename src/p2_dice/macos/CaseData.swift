@@ -50,6 +50,34 @@ struct CaseData: Decodable {
   let scan_batches: [Batch]
 
   struct Wiring: Decodable {
+    struct Component: Decodable, Identifiable {
+      var id: String { designation }
+      struct Description: Decodable { let text: String }
+      let designation, description: String
+      let descriptions: [Description]?
+      let pages: [Int]
+      func matches(_ query: String) -> Bool {
+        query.isEmpty
+          || ([designation, description] + (descriptions ?? []).map(\.text))
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+      }
+    }
+    struct Page: Decodable, Identifiable {
+      var id: Int { page }
+      let page: Int
+      let kind, title: String
+      var scope: String {
+        guard kind == "schematic" else { return "Shared index · check individual callouts" }
+        if title.contains("V70/XC70") { return "V70/XC70 sheet" }
+        if title.contains("XC90") || title.contains("V70") || title.contains("XC70") {
+          return "See model in sheet title"
+        }
+        return "Model and options on drawing"
+      }
+    }
+    let components: [Component]?
+    let page_catalog: [Page]?
+
     struct Source: Decodable {
       let local_url: URL?
       let sha256: String?
