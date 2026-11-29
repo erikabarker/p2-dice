@@ -138,3 +138,27 @@ def test_readiness_count_detects_unreceived_stored_code_packet() -> None:
     snapshot = read_snapshot(link)
     assert snapshot["status"] == "partial"
     assert snapshot["stored_count_mismatches"] == {"0x12": {"reported": 2, "observed": 1}}
+
+
+def test_response_pending_followed_by_final_reply_keeps_both_frames_and_final_outcome() -> None:
+    link = snapshot_script(
+        [
+            ("03", response("7f 03 78") + response("43 01 23 00 00 00 00")),
+            ("07", response("47 00 00 00 00 00 00")),
+            ("01 01", response("41 01 81 00 00 00")),
+            ("02 00 00", response("42 00 00 00 00 00 00")),
+        ]
+    )
+    result = json.loads(json.dumps(read_snapshot(link)))
+    assert result["status"] == "complete"
+    assert result["stored"]["status"] == "replied"
+    assert [r["status"] for r in result["stored"]["responses"]] == ["response_pending", "replied"]
+
+
+def test_unresolved_response_pending_preserves_received_frames_and_stops() -> None:
+    link = snapshot_script([("03", response("7f 03 78"))])
+    result = json.loads(json.dumps(read_snapshot(link)))
+    assert result["status"] == "partial"
+    assert result["stored"]["status"] == "response_pending"
+    assert result["pending"]["status"] == "not_requested"
+    assert not link.steps

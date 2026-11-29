@@ -6,7 +6,9 @@ from p2_dice.engine import _BulkLink, _engine_session, _ReadTimeout, _Session
 from p2_dice.engine_reply import decode_iso9141_data, dtc_slots
 
 
-def _collect(session: _Session, channel: int, tag: int, request: bytes) -> list[bytes]:
+def _collect(
+    session: _Session, channel: int, tag: int, request: bytes
+) -> tuple[list[bytes], set[int]]:
     stage = f"OBD request {request.hex(' ')}"
     session.require_quiet(stage)
     payload = bytes.fromhex("68 6a f1") + request
@@ -25,7 +27,7 @@ def _collect(session: _Session, channel: int, tag: int, request: bytes) -> list[
         except _ReadTimeout:
             if not confirmed or session.buffer:
                 raise
-            return replies
+            return replies, pending
         if session.confirmed(event, channel, tag):
             confirmed = True
             continue
@@ -94,8 +96,9 @@ def _response(frame: bytes, request: bytes) -> dict[str, object]:
     source = f"0x{frame[2]:02X}"
     result: dict[str, object] = {"source_address": source, "raw_frame": frame.hex(" ")}
     if frame[3] == 0x7F:
+        status = "unsupported" if frame[5] in (0x11, 0x12) else "negative_response"
         result.update(
-            status="unsupported" if frame[5] in (0x11, 0x12) else "negative_response",
+            status="response_pending" if frame[5] == 0x78 else status,
             response_code=f"0x{frame[5]:02X}",
         )
         return result
@@ -149,10 +152,12 @@ def read_snapshot(link: _BulkLink) -> dict[str, object]:
             if monotonic() >= deadline:
                 raise TimeoutError("Snapshot query budget exhausted")
             target[key] = {"status": "read_failed", "responses": []}
-            frames = _collect(session, channel, tag, request)
+            frames, pending = _collect(session, channel, tag, request)
             tag += 1
             responses = [_response(frame, request) for frame in frames]
-            outcomes = {str(response["status"]) for response in responses}
+            outcomes = {str(response["status"]) for response in responses} - {"response_pending"}
+            if pending:
+                outcomes.add("response_pending")
             status = (
                 next(iter(outcomes))
                 if len(outcomes) == 1
@@ -164,6 +169,10 @@ def read_snapshot(link: _BulkLink) -> dict[str, object]:
                 "responses": responses,
                 "missing_sources": [f"0x{source:02X}" for source in sorted(missing)],
             }
+            if pending:
+                raise TimeoutError(
+                    f"No final response from {', '.join(f'0x{s:02X}' for s in sorted(pending))} for {request.hex(' ')}"
+                )
             unsupported_freeze = request == b"\x02\0\0" and status == "unsupported"
             if missing or (status != "replied" and not unsupported_freeze):
                 report["status"] = "partial"
