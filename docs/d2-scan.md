@@ -10,6 +10,6 @@ Each transmission to the extended diagnostic request identifier starts a transac
 | `unanswered` | The trace contains a supported request with no matching response opener. |
 | `unsupported` | The tester sent a diagnostic request outside the supported operations. |
 | `invalid_reply` | A candidate response was incomplete, negative or failed decoding. The diagnostic error is retained. |
-| `ambiguous` | A reply could belong to an earlier unresolved request to the same module. |
+| `ambiguous` | A reply or its selectorless fragments could belong to overlapping reads of the same module. |
 
-Diagnostic frames in this format have no transaction token. After an unresolved read, subsequent otherwise-matching replies for that operation remain ambiguous within the supplied trace. Supply a separately recorded, complete transaction if its provenance can be established. Ambient frames and unsupported requests do not establish that a controller is installed. Repeated successful reads are separate observations.
+Diagnostic frames in this format have no transaction token. After an unresolved read, subsequent otherwise-matching replies for that operation remain ambiguous within the supplied trace. A complete terminal negative closes the earlier read. Supply a separately recorded, complete transaction if its provenance can be established. Ambient frames and unsupported requests do not establish that a controller is installed. Repeated successful reads are separate observations.

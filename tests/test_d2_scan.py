@@ -99,3 +99,41 @@ def test_ambient_frames_never_create_a_request_or_establish_presence(tmp_path: P
 def test_malformed_mixed_trace_is_rejected_without_partial_success(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="trace format"):
         scan(tmp_path, ECM_REQUEST, ECM_REPLY, "truncated")
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_overlapping_fragmented_reads_cannot_borrow_another_selectors_tail(
+    tmp_path: Path, early: bool
+) -> None:
+    other_request = REQUEST.replace("b9 f0", "b9 f1")
+    other_start = START.replace("f9 f0", "f9 f1")
+    lines = (
+        [other_request, other_start, REQUEST, START]
+        if early
+        else [other_request, REQUEST, START, other_start]
+    )
+    other, supported = scan(tmp_path, *lines, MIDDLE, END)["transactions"]
+    assert other["status"] == "unsupported"
+    assert supported["status"] == "ambiguous"
+    assert "result" not in supported
+
+
+def test_completed_unrelated_stream_allows_clean_identification(tmp_path: Path) -> None:
+    lines = (REQUEST.replace("b9 f0", "b9 f1"), START.replace("f9 f0", "f9 f1"), MIDDLE, END)
+    items = scan(tmp_path, *lines, REQUEST, START, MIDDLE, END)["transactions"]
+    assert [item["status"] for item in items] == ["unsupported", "replied"]
+
+
+@pytest.mark.parametrize(
+    ("first", "retry"),
+    [
+        (ECM_REPLY.replace("ee 11 12", "7f ae 22"), "replied"),
+        (ECM_REPLY.replace("ee 11 12", "7f ae 78"), "ambiguous"),
+        (ECM_REPLY.replace("12 34", "ff ff"), "replied"),
+    ],
+)
+def test_terminal_response_retires_request_even_if_payload_is_rejected(
+    tmp_path: Path, first: str, retry: str
+) -> None:
+    items = scan(tmp_path, ECM_REQUEST, first, ECM_REQUEST, ECM_REPLY)["transactions"]
+    assert [item["status"] for item in items] == ["invalid_reply", retry]

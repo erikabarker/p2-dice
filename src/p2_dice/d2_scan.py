@@ -42,7 +42,7 @@ class _Transaction:
     replies: list[tuple[int, Frame]] = field(default_factory=list)
 
     def finish(self, digest: str) -> bool:
-        """Return whether this request has an unambiguous validated response."""
+        """Return whether this request can be retired without a late-reply ambiguity."""
         if not self.replies:
             return False
         self.report["reply_records"] = [number for number, _ in self.replies]
@@ -54,6 +54,12 @@ class _Transaction:
             result = self.operation.decode(frames, digest)
         except ValueError as error:
             self.report.update(status="invalid_reply", error=str(error))
+            if len(self.replies) == 1:
+                _, (_, _, data) = self.replies[0]
+                if data[1:4] == bytes((self.operation.request[1], 0x7F, self.operation.request[2])):
+                    return data[0] & 0xC0 == 0xC0 and (data[0] & 7) >= 4 and data[4] != 0x78
+                # The complete single-frame ECM response can contain an unknown DTC word.
+                return self.operation is _ECM and data[0] in (0xCD, 0xCF)
             return False
         self.report.update(status="replied", result=result)
         return True
@@ -74,6 +80,7 @@ def import_d2_scan(path: Path) -> ScanReport:
     transactions: list[dict[str, object]] = []
     active: dict[int, _Transaction] = {}
     unresolved: set[int] = set()
+    open_streams: dict[int, int] = {}
     number = 0
     for number, frame in enumerate(records(raw), 1):
         sending, identifier, data = frame
@@ -102,12 +109,22 @@ def import_d2_scan(path: Path) -> ScanReport:
             op = _BY_REPLY.get(identifier)
             if op is None:
                 continue
+            kind = data[0] & 0xC0
+            open_before = open_streams.get(identifier, 0)
+            if kind == 0x80:
+                open_streams[identifier] = open_before + 1
+            elif kind == 0x40 and open_before:
+                open_streams[identifier] = open_before - 1
             transaction = active.get(op.request[1])
             if transaction is None:
                 continue
             matches = data[1:4] in (op.positive, bytes((op.request[1], 0x7F, op.request[2])))
             # A completed last frame ends this stream. Unrelated later traffic is not its reply.
-            continuing = bool(transaction.replies) and not transaction.replies[-1][1][2][0] & 0x40
+            last_data = transaction.replies[-1][1][2] if transaction.replies else b""
+            continuing = bool(last_data) and not last_data[0] & 0x40
+            if kind == 0x80 and open_before and (matches or continuing):
+                # Continuations carry no selector and now have two possible origins.
+                transaction.repeated = True
             if matches or continuing:
                 transaction.replies.append((number, frame))
     for transaction in active.values():
