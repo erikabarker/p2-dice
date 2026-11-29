@@ -16,13 +16,13 @@ TITLE = "Wiring Diagram V70/XC70/V70R/XC90, 2004"
 # Connector letter suffixes identify different connectors. On modules they denote terminals.
 IDENTIFIER = r"(?:54/\d+[A-Z]{0,2}(?:\.\d+)?|\d{1,2}[A-E]?/\d+)"
 CALLOUT = re.compile(rf"(?<![\w/])({IDENTIFIER})(?![\d/])")
-NAME_ROW = re.compile(rf"({IDENTIFIER})\s+([A-Za-z].*)")
-MODULE_ROW = re.compile(rf"[A-Z][A-Z/]+\s+({IDENTIFIER})\s+([A-Za-z].*)")
-FUSE_ROW = re.compile(rf"(?:\d{{1,2}} )?({IDENTIFIER})(?::\d+)?\s+([A-Za-z].*)")
+NAME_ROW = re.compile(rf"({IDENTIFIER})\s+([A-Za-z0-9].*)")
+MODULE_ROW = re.compile(rf"[A-Z][A-Z/]+\s+({IDENTIFIER})\s+([A-Za-z0-9].*)")
+FUSE_ROW = re.compile(rf"(?:\d{{1,2}} )?({IDENTIFIER})(?::\d+)?\s+([A-Za-z0-9].*)")
 
-TERMINAL = re.compile(rf"(?<![\w/])({IDENTIFIER})[A-Z0-9]*:[A-Z0-9]+\s+")
+TERMINAL = re.compile(rf"(?<![\w/])({IDENTIFIER})(?:[A-Z0-9]*:[A-Z0-9]+)?\s+")
 WIRE_COLOR = r"(?:BL|BN|GN|GR|OR|P|R|SB|VO|W|Y)"
-WIRE_NAME = re.compile(rf"([A-Za-z].*?)\s+{WIRE_COLOR}(?:-{WIRE_COLOR})?")
+WIRE_NAME = re.compile(rf"([A-Za-z0-9].*?)\s+{WIRE_COLOR}(?:-{WIRE_COLOR})?")
 
 
 @dataclass(frozen=True)
@@ -49,9 +49,34 @@ def page_kind(page: int) -> str:
     return "reference"
 
 
+def separate_callouts(text: str, known: set[str]) -> str:
+    # The PDF occasionally places two adjacent component labels in one text run.
+    text = re.sub(r"(?<=\d)(?=11[A-E]/)", " ", text)
+
+    def expand(match: re.Match[str]) -> str:
+        token = match[0]
+        splits: list[list[str]] = [[] for _ in range(len(token) + 1)]
+        splits[0] = [""]
+        for end in range(1, len(token) + 1):
+            for start in range(max(0, end - 12), end):
+                part = token[start:end]
+                if part in known:
+                    splits[end].extend(f"{prefix} {part}" for prefix in splits[start][:2])
+        return splits[-1][0] if len(splits[-1]) == 1 else " "
+
+    return re.sub(r"(?<![\w/])[0-9]+[A-E]?/[A-Z0-9]+(?:/[A-Z0-9]+)+", expand, text)
+
+
 def index_pages(pages: list[list[Label]]) -> dict:
     references: dict[str, set[int]] = defaultdict(set)
     descriptions: dict[str, dict[str, set[int]]] = defaultdict(lambda: defaultdict(set))
+    known = {
+        token
+        for labels in pages
+        for label in labels
+        for token in label.text.split()
+        if re.fullmatch(IDENTIFIER, token)
+    }
     catalog = []
     for page, labels in enumerate(pages, 1):
         kind = page_kind(page)
@@ -71,13 +96,16 @@ def index_pages(pages: list[list[Label]]) -> dict:
                     )
                     if (
                         match
-                        and re.match(r"^-\s*[A-Za-z]", name.text)
+                        and re.match(r"^-\s*[A-Za-z0-9]", name.text)
                         and 0 < name.x - identifier.x < 125
                     ):
                         descriptions[match[1]][name.text.lstrip("- ")].add(page)
                         references[match[1]].add(page)
         for label in labels:
-            text = label.text
+            text = separate_callouts(label.text, known)
+            if 12 <= page <= 262 and (not label.factory_font or label.y < 790):
+                for match in CALLOUT.finditer(text):
+                    references[match[1]].add(page)
             name = None
             if label.factory_font:
                 if 149 <= page <= 173:
@@ -98,13 +126,14 @@ def index_pages(pages: list[list[Label]]) -> dict:
                     designation, description = name.groups()
                     if "Fuses" in headings:
                         # The fuse table can end the same extracted row with via IDs and amps.
-                        description = re.split(rf"\s+(?:{IDENTIFIER}|\d{{1,2}})$", description)[0]
+                        description = re.sub(
+                            rf"(?:\s+{IDENTIFIER})*\s+\d{{1,2}}$|(?:\s+{IDENTIFIER})+$",
+                            "",
+                            description,
+                        )
                     descriptions[designation][description].add(page)
                     references[designation].add(page)
                 continue
-            if 12 <= page <= 262:
-                for match in CALLOUT.finditer(text):
-                    references[match[1]].add(page)
 
     components = []
     for designation, found in references.items():
@@ -159,6 +188,7 @@ def build_index(path: Path) -> dict:
             "sha256": digest,
             "page_count": len(pages),
             "url": SOURCE,
+            "revision_note": "Includes changes introduced through March 2003 (physical PDF page 8).",
             "scope": "Factory reference covering V70, XC70, V70R and XC90. Equipment varies by model and configuration.",
             "coverage": "Searchable designations and factory descriptions present in this archival PDF. A blank description means a drawing label has no matched name. Page numbers refer to the PDF viewer.",
         },
