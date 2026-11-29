@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from p2_dice.case_app import install, main
+from p2_dice.case_app import install, main, refresh
 
 
 def test_install_rejects_symlinked_bridge_source(tmp_path: Path) -> None:
@@ -21,6 +21,7 @@ def test_install_rejects_symlinked_bridge_source(tmp_path: Path) -> None:
 def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(tmp_path: Path) -> None:
     settings = tmp_path / "private case.json"
     settings.write_text(json.dumps({"archive": "scans"}))
+    refresh(settings, "open")
     bridge = tmp_path / "owner bridge"
     bridge.mkdir()
     (bridge / "import_parked_read.py").write_text('SUMMARY = "ECM did not reply"\n')
@@ -30,6 +31,10 @@ def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(tmp_pa
         "case, flag = sys.argv[1:]\n"
         "assert flag == '--parked-engine-off'\n"
         "with pathlib.Path(case).with_suffix('.calls').open('a') as f: f.write(case+'\\n')\n"
+        "receipt = {'started_at':'2001-01-01T00:00:00Z','operations':["
+        "{'module':'CEM','status':'send_timeout','summary':'CEM send timed out.'},"
+        "{'module':'ECM','status':'not_attempted','summary':'ECM was never attempted.'}], 'replies':[]}\n"
+        "pathlib.Path(case).with_name('last-controller-read.json').write_text(json.dumps(receipt))\n"
         "print(json.dumps({'status':'partial', 'summary': SUMMARY}))\n"
         "sys.exit(1)\n"
     )

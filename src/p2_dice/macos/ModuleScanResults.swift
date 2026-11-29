@@ -78,10 +78,30 @@ extension CaseData {
   }
 }
 
+struct ParkedReadRows: View {
+  let read: ParkedControllerRead
+  var module: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text("Last parked controller read").font(.headline)
+      Text(read.started_at.formatted(date: .abbreviated, time: .shortened))
+        .font(.caption).foregroundStyle(.secondary)
+      ForEach(read.operations.filter { module == nil || $0.module == module }, id: \.module) { row in
+        let capture = read.replies.first { $0.module == row.module }
+        let details = D2Read.allCases.compactMap { $0.validatedReply(capture) }.first
+        Text(row.status == "replied" ? details.map { row.module + " · " + $0 } ?? row.summary : row.summary)
+          .font(.callout)
+      }
+    }
+  }
+}
+
 struct ModuleScanResults: View {
   let data: CaseData
   let reports: [ReportArchive.ShopReport]
   let reportError: String?
+  var lastControllerRead: ParkedControllerRead?
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -102,6 +122,10 @@ struct ModuleScanResults: View {
       Divider()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 16) {
+          if let lastControllerRead {
+            ParkedReadRows(read: lastControllerRead)
+            Divider()
+          }
           if let reportError {
             Text("Could not read the shop scan history: " + reportError).foregroundStyle(.orange)
           }

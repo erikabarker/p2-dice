@@ -312,7 +312,8 @@ struct Workbench: View {
     .sheet(isPresented: $agent) { agentPanel }
     .sheet(isPresented: $scanResults) {
       if let data = store.data {
-        ModuleScanResults(data: data, reports: shopReports, reportError: shopReportError)
+        ModuleScanResults(data: data, reports: shopReports, reportError: shopReportError,
+                          lastControllerRead: store.lastControllerRead)
       }
     }
     .sheet(isPresented: $symptomEntry) {
@@ -386,6 +387,10 @@ struct Workbench: View {
           }
         }
         Divider()
+        if let read = store.lastControllerRead, read.operations.contains(where: { $0.module == selected }) {
+          ParkedReadRows(read: read, module: selected)
+          Divider()
+        }
         let evidence = store.data?.captures.filter { $0.module == selected } ?? []
         Text("Archived controller evidence").font(.headline)
         Text(

@@ -20,6 +20,24 @@ struct Module: Decodable, Identifiable {
   }
 }
 
+struct ParkedControllerRead: Decodable {
+  struct Operation: Decodable { let module, status, summary: String }
+  let started_at: Date
+  let operations: [Operation]
+  let replies: [CaseData.Capture]
+
+  static func load(from directory: URL) throws -> Self? {
+    let url = directory.appendingPathComponent("last-controller-read.json")
+    do {
+      let decoder = JSONDecoder()
+      decoder.dateDecodingStrategy = .iso8601
+      return try decoder.decode(Self.self, from: Data(contentsOf: url))
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return nil
+    }
+  }
+}
+
 struct CaseData: Decodable {
   struct LampWarning: Decodable { let category, label, imported_at: String }
   let lamp_warnings: [LampWarning]?
@@ -269,6 +287,7 @@ struct CaseData: Decodable {
 @MainActor
 final class CaseStore: ObservableObject {
   @Published var data: CaseData?
+  @Published var lastControllerRead: ParkedControllerRead?
   @Published var events: [String] = []
   @Published var busy = false
   @Published var agentReply = ""
@@ -419,11 +438,15 @@ final class CaseStore: ObservableObject {
   }
   func reload() {
     do {
-      let url = URL(fileURLWithPath: try resourcePath("case-path")).deletingLastPathComponent()
-        .appendingPathComponent("dashboard-data.json")
-      data = try JSONDecoder().decode(CaseData.self, from: Data(contentsOf: url))
+      let directory = URL(fileURLWithPath: try resourcePath("case-path")).deletingLastPathComponent()
+      data = try JSONDecoder().decode(
+        CaseData.self, from: Data(contentsOf: directory.appendingPathComponent("dashboard-data.json")))
+      lastControllerRead = try ParkedControllerRead.load(from: directory)
       loadError = nil
-    } catch { loadError = error.localizedDescription }
+    } catch {
+      lastControllerRead = nil
+      loadError = error.localizedDescription
+    }
   }
 
   var parkedBridge: URL? {
