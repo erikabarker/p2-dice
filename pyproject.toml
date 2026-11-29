@@ -1,7 +1,7 @@
 [project]
 name = "p2-dice"
 version = "0.1.0"
-description = "Read-only DiCE research and diagnostics for Volvo P2 on macOS."
+description = "Native DiCE diagnostics for Volvo P2 on macOS."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "GPL-2.0-only"

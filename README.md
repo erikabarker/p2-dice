@@ -1,6 +1,6 @@
 # p2-dice
 
-A macOS command-line tool for inspecting the USB interfaces exposed by a Volvo DiCE diagnostic adapter. The vehicle under study is a 2004 Volvo XC70 on the P2 platform.
+A macOS command-line tool for Volvo DiCE diagnostics. It can inspect the adapter, capture generic ISO 9141-2 emissions data and, through a separate explicit command, clear emissions codes. The vehicle under study is a 2004 Volvo XC70 on the P2 platform.
 
 ## Inspect an adapter
 
