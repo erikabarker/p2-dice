@@ -69,6 +69,7 @@ def separate_callouts(text: str, known: set[str]) -> str:
 
 def index_pages(pages: list[list[Label]]) -> dict:
     references: dict[str, set[int]] = defaultdict(set)
+    xc70_legend: dict[str, set[str]] = defaultdict(set)
     descriptions: dict[str, dict[str, set[int]]] = defaultdict(lambda: defaultdict(set))
     known = {
         token
@@ -120,6 +121,8 @@ def index_pages(pages: list[list[Label]]) -> dict:
                     name = NAME_ROW.fullmatch(text)
                 elif page in (40, 42):
                     name = MODULE_ROW.fullmatch(text)
+                    if page == 40 and name:
+                        xc70_legend[name[1]].update(text.split(maxsplit=1)[0].split("/"))
                 elif "Fuses" in headings:
                     name = FUSE_ROW.fullmatch(text)
                 if name:
@@ -147,6 +150,11 @@ def index_pages(pages: list[list[Label]]) -> dict:
         components.append(
             {
                 "designation": designation,
+                **(
+                    {"xc70_legend_codes": sorted(xc70_legend[designation])}
+                    if designation in xc70_legend
+                    else {}
+                ),
                 "description": names[0] if names else "",
                 "descriptions": [{"text": name, "pages": sorted(variants[name])} for name in names],
                 "pages": sorted(found),

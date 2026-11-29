@@ -293,7 +293,7 @@ function moduleDrawings(parent, module) {
 	)
 		return;
 	const matches = parts.filter((part) =>
-		part.descriptions?.some(
+		part.xc70_legend_codes?.includes(module.code) ?? part.descriptions?.some(
 			(definition) =>
 				definition.pages.includes(40) &&
 				definition.text

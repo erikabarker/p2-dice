@@ -1,6 +1,6 @@
 from p2_dice.component_details import component_details
 from p2_dice.modules import MODULES
-from p2_dice.wiring import DIGEST
+from p2_dice.wiring import DIGEST, Label, index_pages
 
 
 def part(code: str, pages: list[int], legend: str = "") -> dict:
@@ -92,3 +92,23 @@ def test_xc90_only_description_does_not_identify_an_xc70_transmission_sensor() -
         index(part("4/28", [121], "Transmission Control Module (TCM)"), sensor), [], []
     )
     assert rows["7/62"]["functions"] == ["Transmission speed-sensor circuit SP1 feeds the TCM."]
+
+
+def test_generated_index_retains_leading_acronyms_and_excludes_the_xc90_legend() -> None:
+    pages: list[list[Label]] = [[] for _ in range(125)]
+    pages[39] = [
+        Label(10, 500, "ECM 4/46 Engine control module", True),
+        Label(10, 480, "BCM 4/16 Control module for ABS", True),
+    ]
+    pages[41] = [Label(10, 500, "TEST 4/46 Other vehicle controller", True)]
+    pages[124] = [
+        Label(10, 810, "Brake control system", True),
+        Label(10, 500, "4/16", False),
+        Label(30, 500, "7/56", False),
+    ]
+    wiring = {"source": {"sha256": DIGEST}, **index_pages(pages)}
+    rows = component_details(wiring, [dict(m) for m in MODULES], [])
+    assert rows["4/46"]["controllers"] == ["Factory controller legend, PDF p. 40: ECM"]
+    assert rows["4/46"]["operations"]
+    assert rows["4/16"]["controllers"] == ["Factory controller legend, PDF p. 40: BCM"]
+    assert rows["7/56"]["controllers"] == ["BCM: traced circuit on PDF p. 125"]

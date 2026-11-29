@@ -141,6 +141,8 @@ def _sheets(wiring: dict) -> dict[int, str]:
 
 
 def _legend(part: dict) -> list[str]:
+    if "xc70_legend_codes" in part:
+        return part["xc70_legend_codes"]
     names = {
         token
         for definition in part.get("descriptions", [])
