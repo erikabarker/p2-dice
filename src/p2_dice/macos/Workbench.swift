@@ -6,8 +6,9 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 
 @main
 struct XC70Workbench: App {
+  @StateObject private var store = CaseStore()
   var body: some Scene {
-    WindowGroup("XC70 Workbench") { Workbench() }
+    WindowGroup("XC70 Workbench") { Workbench(store: store) }
       .defaultSize(width: 1200, height: 760)
   }
 }
@@ -32,7 +33,7 @@ struct FactoryPage: NSViewRepresentable {
 }
 
 struct Workbench: View {
-  @StateObject private var store = CaseStore()
+  @ObservedObject var store: CaseStore
   @ViewState private var selected = "ECM"
   @ViewState private var mode = "Vehicle plan"
   @ViewState private var shoppingCode: String?
@@ -221,6 +222,20 @@ struct Workbench: View {
       }
       Divider()
       HStack {
+        VStack(alignment: .leading) {
+          Text(store.connectionLabel).font(.callout.bold())
+          Text("Parked · key II · engine off · Mac awake").font(.caption).foregroundStyle(
+            .secondary)
+        }
+        Spacer()
+        Toggle(
+          "Read on next connection",
+          isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })
+        )
+        .disabled(store.busy)
+        Button("Read now") { store.beginSession() }.disabled(store.busy || store.adapters != 1)
+      }.padding(.horizontal, 10).padding(.top, 6)
+      HStack {
         Button("Refresh archive") { store.run("native-refresh") }
         Button("Import trace…") {
           let picker = NSOpenPanel()
@@ -236,7 +251,10 @@ struct Workbench: View {
     }
     .background(Color(red: 0.105, green: 0.125, blue: 0.155))
     .preferredColorScheme(.dark).frame(minWidth: 750, minHeight: 510)
-    .task { store.reload() }
+    .task {
+      store.reload()
+      store.startMonitor()
+    }
     .onDisappear { playback?.cancel() }
     .alert("Read OBD support while parked?", isPresented: $probe) {
       Button("Cancel", role: .cancel) {}
@@ -262,13 +280,18 @@ struct Workbench: View {
         Text("Report a vehicle symptom").font(.headline)
         TextField("What happened, and under what conditions?", text: $symptom, axis: .vertical)
           .textFieldStyle(.roundedBorder).lineLimit(2...5)
+        if symptom.trimmingCharacters(in: .whitespacesAndNewlines).count > 600 {
+          Text("Use 600 characters or fewer.").font(.caption)
+        }
         HStack {
           Button("Cancel", role: .cancel) { symptomEntry = false }
           Spacer()
           Button("Save vehicle report") {
             store.run("native-symptom", [symptom.trimmingCharacters(in: .whitespacesAndNewlines)])
             symptomEntry = false
-          }.disabled(store.busy || symptom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }.disabled(
+            store.busy
+              || !(1...600).contains(symptom.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
       }.padding(20).frame(width: 420)
     }
@@ -370,6 +393,16 @@ struct Workbench: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 3) {
+          if let last = store.data?.last_parked_session,
+            logFilter.isEmpty
+              || [last.time, last.status, last.summary].joined(separator: " ")
+                .localizedCaseInsensitiveContains(logFilter)
+          {
+            DisclosureGroup("Last parked attempt · " + last.time + " · " + last.status) {
+              Text(last.summary).textSelection(.enabled).frame(
+                maxWidth: .infinity, alignment: .leading)
+            }
+          }
           ForEach(Array((store.data?.case_observations ?? []).enumerated()), id: \.offset) {
             _, observation in
             if logFilter.isEmpty || observation.localizedCaseInsensitiveContains(logFilter) {

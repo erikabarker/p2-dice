@@ -23,6 +23,8 @@ struct Module: Decodable, Identifiable {
 struct CaseData: Decodable {
   struct LampWarning: Decodable { let category, label, imported_at: String }
   let lamp_warnings: [LampWarning]?
+  struct ParkedSession: Decodable { let time, summary, status: String }
+  let last_parked_session: ParkedSession?
   let case_observations: [String]?
   let component_cases: [String: ComponentCase]?
   struct ComponentCase: Decodable {
@@ -259,6 +261,47 @@ final class CaseStore: ObservableObject {
   @Published var agentReply = ""
   @Published var replyContext = ""
   @Published var loadError: String?
+  @Published var adapters: Int?
+  @Published var sessionStatus = ""
+  @Published var armed = UserDefaults.standard.bool(forKey: "NextDiCEReadArmed")
+  private var monitor: Task<Void, Never>?
+  private var edge = AdapterEdge()
+
+  func startMonitor() {
+    guard monitor == nil else { return }
+    monitor = Task {
+      while !Task.isCancelled {
+        let count = diceCount()
+        if count != adapters {
+          adapters = count
+          sessionStatus = ""
+        }
+        if edge.update(count: count, armed: armed, busy: busy) { beginSession() }
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+      }
+    }
+  }
+
+  func setArmed(_ enabled: Bool) {
+    UserDefaults.standard.set(enabled, forKey: "NextDiCEReadArmed")
+    armed = enabled
+  }
+
+  func beginSession() {
+    guard !busy, diceCount() == 1 else { return }
+    setArmed(false)
+    sessionStatus = "Reading emissions data…"
+    run("native-session")
+  }
+
+  var connectionLabel: String {
+    switch adapters {
+    case nil: return "USB presence unavailable"
+    case 0: return "DiCE disconnected"
+    case 1: return sessionStatus.isEmpty ? "DiCE attached · ECU unverified" : sessionStatus
+    default: return "Multiple DiCE adapters · select one by disconnecting the others"
+    }
+  }
   private func resourcePath(_ name: String) throws -> String {
     guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else {
       throw CocoaError(
@@ -309,17 +352,27 @@ final class CaseStore: ObservableObject {
             process.waitUntilExit()
             return (process.terminationStatus, String(decoding: bytes, as: UTF8.self))
           }.value
+          if action == "native-session" {
+            sessionStatus =
+              result.0 == 0
+              ? "Session finished · see archived ECU results"
+              : "Session incomplete · see Activity; retry with Read now"
+          }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
           if question != nil { agentReply = result.1 }
           events.append(
             "\(status) · \(action)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
           if question == nil { reload() }
         } catch {
+          if action == "native-session" { sessionStatus = "Read failed · retry with Read now" }
           events.append("\(action) · \(error.localizedDescription)")
           if question != nil { agentReply = error.localizedDescription }
         }
         busy = false
       }
-    } catch { events.append(error.localizedDescription) }
+    } catch {
+      if action == "native-session" { sessionStatus = "Read failed · retry with Read now" }
+      events.append(error.localizedDescription)
+    }
   }
 }
