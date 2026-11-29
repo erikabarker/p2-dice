@@ -48,6 +48,16 @@ struct ScanOverviewCheck {
     let tcm = ModuleEvidence.rows(reports: [shop], read: transmission, archivedReplies: []).first!
     precondition(tcm.id == "TCM" && tcm.hardware == "Identification reply · Part number undecoded")
     precondition(tcm.faults == "Not tested" && tcm.history[0].row.codes.isEmpty)
+    let faultReply = try JSONDecoder().decode(CaseData.Capture.self, from: Data(
+      #"{"module":"TCM","status":"fault_reply_unverified","protocol":"volvo_d2","evidence":"imported_trace","response_can_id":"0x00800005","dtcs":null}"#.utf8))
+    let fourthRead = ParkedControllerRead(started_at: .distantPast,
+      operations: [.init(module: "TCM", status: "no_reply", summary: "No identity", operation: "tcm_identification"),
+        .init(module: "TCM", status: "replied", summary: "Fault list received", operation: "tcm_fault_list")],
+      replies: [faultReply])
+    let independence = ModuleEvidence.rows(reports: [shop], read: fourthRead, archivedReplies: [rawTCM])
+    precondition(independence.map(\.id) == ["TCM", "CEM"])
+    precondition(independence[0].hardware == "No reply\nEarlier trace · Identification reply")
+    precondition(independence[0].faults == "Fault-list reply · Codes undecoded")
     let archived = ModuleEvidence.rows(reports: [], read: nil, archivedReplies: data.validatedD2Replies + [rawTCM])
     precondition(archived.first { $0.id == "TCM" }?.hardware == "Not tested\nEarlier trace · Identification reply")
     precondition(archived.first { $0.id == "CEM" }?.hardware.contains("Earlier trace · 1234567") == true)

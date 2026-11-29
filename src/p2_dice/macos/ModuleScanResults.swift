@@ -5,11 +5,14 @@ enum D2Read: String, CaseIterable {
   case ecm = "ecm_dtcs"
   case tcm = "tcm_identification"
 
+  case tcmFaults = "tcm_fault_list"
+
   var title: String {
     switch self {
     case .cem: return "CEM · Hardware identification"
     case .ecm: return "ECM · Trouble codes"
     case .tcm: return "TCM · Identification reply"
+    case .tcmFaults: return "TCM · Fault-list reply"
     }
   }
 
@@ -31,6 +34,11 @@ enum D2Read: String, CaseIterable {
         capture?.response_can_id?.lowercased() == "0x00800005" {
         return "Identification reply · Part number undecoded"
       }
+    case .tcmFaults:
+      if capture?.module == "TCM", capture?.status == "fault_reply_unverified",
+        capture?.response_can_id?.lowercased() == "0x00800005", capture?.dtcs == nil {
+        return "Fault-list reply · Codes undecoded"
+      }
     case .ecm:
       if capture?.module == "ECM", capture?.status == "dtcs_reported", let codes = capture?.dtcs {
         return codes.isEmpty
@@ -41,6 +49,18 @@ enum D2Read: String, CaseIterable {
   }
 }
 
+extension ParkedControllerRead.Operation {
+  var read: D2Read? {
+    if let operation { return D2Read(rawValue: operation) }
+    switch module {
+    case "CEM": return .cem
+    case "ECM": return .ecm
+    case "TCM": return .tcm
+    default: return nil
+    }
+  }
+}
+
 extension CaseData.Batch.Body.Transaction {
   var read: D2Read? { operation.flatMap(D2Read.init(rawValue:)) }
 
@@ -48,6 +68,8 @@ extension CaseData.Batch.Body.Transaction {
     switch status {
     case "replied": return read?.reply(result) ?? "Reply for unrecognized operation"
     case "unanswered": return "No reply recorded"
+    case "negative_reply": return "Controller declined the read"
+    case "reply_pending": return "Controller requested more time · No final reply"
     case "invalid_reply": return "Invalid reply"
     case "ambiguous": return "Ambiguous reply"
     case "unsupported": return "Unsupported request"
@@ -104,14 +126,16 @@ struct ModuleEvidence: Identifiable {
         history[row.module, default: []].append(ShopResult(date: report.date, source: report.source, row: row))
       }
     }
-    let latest = read?.operations.map(\.module) ?? []
+    var seen = Set<String>()
+    let latest = read?.operations.map(\.module).filter { seen.insert($0).inserted } ?? []
     let otherModules = Set(history.keys).union(archivedReplies.map(\.module)).subtracting(latest).sorted()
     return (latest + otherModules).map { module in
-      let operation = read?.operations.first { $0.module == module }
-      let capture = read?.replies.first { $0.module == module }
+      let operations = read?.operations.filter { $0.module == module } ?? []
       var hardware = "Not tested"
       var faults = "Not tested"
-      if let operation {
+      for operation in operations {
+        guard let kind = operation.read else { continue }
+        let capture = read?.replies.first { $0.module == module && kind.validatedReply($0) != nil }
         let result: String
         switch operation.status {
         case "no_reply": result = "No reply"
@@ -119,15 +143,17 @@ struct ModuleEvidence: Identifiable {
         case "replied": result = "Reply details unavailable"
         default: result = operation.summary
         }
-        if module == "CEM" {
+        if kind == .cem {
           hardware = result
           if operation.status == "replied", D2Read.cem.validatedReply(capture) != nil,
             let number = capture?.identification?.hardware_part_number {
             hardware = number
           }
-        } else if module == "TCM" {
+        } else if kind == .tcm {
           hardware = operation.status == "replied" ? D2Read.tcm.validatedReply(capture) ?? result : result
-        } else if module == "ECM" {
+        } else if kind == .tcmFaults {
+          faults = operation.status == "replied" ? kind.validatedReply(capture) ?? result : result
+        } else if kind == .ecm {
           if operation.status == "replied", D2Read.ecm.validatedReply(capture) != nil,
             let codes = capture?.dtcs {
             faults = codes.isEmpty ? "0 codes" : codes.joined(separator: ", ")
@@ -142,7 +168,7 @@ struct ModuleEvidence: Identifiable {
       if !priorIDs.isEmpty && !priorIDs.contains(hardware) {
         hardware += "\nEarlier trace · " + priorIDs.sorted().joined(separator: ", ")
       }
-      if module == "TCM", operation?.status != "replied",
+      if module == "TCM", !operations.contains(where: { $0.read == .tcm && $0.status == "replied" }),
         archivedReplies.contains(where: { D2Read.tcm.validatedReply($0) != nil }) {
         hardware += "\nEarlier trace · Identification reply"
       }
@@ -160,9 +186,8 @@ struct ParkedReadRows: View {
       Text("Last parked controller read").font(.headline)
       Text(read.started_at.formatted(date: .abbreviated, time: .shortened))
         .font(.caption).foregroundStyle(.secondary)
-      ForEach(read.operations.filter { module == nil || $0.module == module }, id: \.module) { row in
-        let capture = read.replies.first { $0.module == row.module }
-        let details = D2Read.allCases.compactMap { $0.validatedReply(capture) }.first
+      ForEach(Array(read.operations.filter { module == nil || $0.module == module }.enumerated()), id: \.offset) { _, row in
+        let details = read.replies.filter { $0.module == row.module }.compactMap { row.read?.validatedReply($0) }.first
         Text(row.status == "replied" ? details.map { row.module + " · " + $0 } ?? row.summary : row.summary)
           .font(.callout)
       }
@@ -289,7 +314,7 @@ struct ModuleScanResults: View {
               if capture.module == "CEM" {
                 Text(D2Read.cem.reply(capture))
               } else if capture.module == "TCM" {
-                Text(D2Read.tcm.reply(capture))
+                Text(D2Read.tcmFaults.validatedReply(capture) ?? D2Read.tcm.reply(capture))
               } else if capture.module == "ECM" {
                 Text(D2Read.ecm.reply(capture))
               } else {

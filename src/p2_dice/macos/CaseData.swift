@@ -21,7 +21,10 @@ struct Module: Decodable, Identifiable {
 }
 
 struct ParkedControllerRead: Decodable {
-  struct Operation: Decodable { let module, status, summary: String }
+  struct Operation: Decodable {
+    let module, status, summary: String
+    var operation: String? = nil
+  }
   let started_at: Date
   let operations: [Operation]
   let replies: [CaseData.Capture]

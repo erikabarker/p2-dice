@@ -6,9 +6,13 @@ Each transmission to the extended diagnostic request identifier starts a transac
 
 For the early-P2 TCM profile, a matching directed identification request and complete, ordered positive reply establish that the transmission controller answered. This importer preserves the original frame references. Its TCM result leaves the hardware number and fault count unknown. The request selector and reply address come from separate public observations. Compatibility with an individual car needs an actual reply. [Identification request reference](https://www.matthewsvolvosite.com/forums/viewtopic.php?start=710&t=85611) · [Early P2 reply identifier](https://github.com/Vaizer/DDFE/blob/4749c5f1223ff8d8a4848b41a409229b6c5c561f/DDFE_eng_commentary.ino#L95).
 
+The transmission fault-list read has its own row. A matched positive reply leaves both code count and individual codes unknown, even if the payload has no apparent code bytes. Identification and fault-list replies on the same controller are correlated by service. [Read service reference](https://volscan.tech/blog/volvo-d2-protocol/).
+
 | Transaction status | Meaning |
 | --- | --- |
 | `replied` | The recorded request and response passed the operation's decoder. The nested result contains the identity or DTCs. |
+| `negative_reply` | The TCM declined a fault-list read. The response reason byte is preserved. |
+| `reply_pending` | The TCM acknowledged the fault-list read and requested more time. The recording ended without a final reply. |
 | `unanswered` | The trace contains a supported request with no matching response opener. |
 | `unsupported` | The tester sent a diagnostic request outside the supported operations. |
 | `invalid_reply` | A candidate response was incomplete, negative or failed decoding. The diagnostic error is retained. |
