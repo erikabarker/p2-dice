@@ -33,7 +33,14 @@ def _collect(
         if session.confirmed(event, channel, tag):
             confirmed = True
             continue
-        frame = decode_iso9141_data(event, channel)
+        try:
+            frame = decode_iso9141_data(event, channel)
+        except ValueError as error:
+            preview = event[:32].hex(" ")
+            if len(event) > 32:
+                preview += " ..."
+            error.add_note(f"{stage}: rejected DiCE event ({len(event)} bytes): {preview}")
+            raise
         if frame is None:
             continue
         obd = frame[3:-1]
