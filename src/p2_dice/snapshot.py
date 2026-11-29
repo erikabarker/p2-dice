@@ -170,12 +170,21 @@ def read_snapshot(link: _BulkLink) -> dict[str, object]:
             return [frame for frame in frames if frame[3] != 0x7F]
 
         try:
-            for name, request in (
-                ("stored", b"\x03"),
-                ("pending", b"\x07"),
-                ("readiness", b"\x01\x01"),
-            ):
-                query(request, report, name, set())
+            stored = query(b"\x03", report, "stored", set())
+            query(b"\x07", report, "pending", set())
+            readiness = query(b"\x01\x01", report, "readiness", set())
+            counts: dict[int, set[str]] = {}
+            for frame in stored:
+                counts.setdefault(frame[2], set()).update(dtc_slots(frame, 3))
+            mismatches: dict[str, dict[str, int]] = {}
+            for frame in readiness:
+                reported = frame[5] & 0x7F
+                observed = len(counts.get(frame[2], set()))
+                if observed != reported:
+                    report["status"] = "partial"
+                    mismatches[f"0x{frame[2]:02X}"] = {"reported": reported, "observed": observed}
+            if mismatches:
+                report["stored_count_mismatches"] = mismatches
 
             available: dict[int, set[int]] = {0: set()}
             for page in range(0, 255, 32):

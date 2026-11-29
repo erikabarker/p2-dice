@@ -30,7 +30,7 @@ def test_multi_ecu_snapshot_reads_advertised_freeze_pids_and_preserves_dtc_packe
                 + response("43 01 24 00 00 00 00"),
             ),
             ("07", response("47 00 00 00 00 00 00")),
-            ("01 01", response("41 01 81 07 25 04")),
+            ("01 01", response("41 01 82 07 25 04")),
             ("02 00 00", response("42 00 00 48 00 00 01")),
             ("02 20 00", response("42 20 00 80 00 00 00")),
             ("02 02 00", response("42 02 00 01 23")),
@@ -50,7 +50,7 @@ def test_multi_ecu_snapshot_reads_advertised_freeze_pids_and_preserves_dtc_packe
     readiness = snapshot["readiness"]["responses"][0]
     assert (readiness["mil_on"], readiness["dtc_count"], readiness["monitors"]["evap"]) == (
         True,
-        1,
+        2,
         "incomplete",
     )
     freeze = snapshot["freeze_frame"]["pids"]
@@ -124,3 +124,17 @@ def test_missing_advertising_ecu_is_recorded_for_partial_freeze_data() -> None:
     snapshot = json.loads(json.dumps(read_snapshot(link)))
     assert snapshot["status"] == "partial"
     assert snapshot["freeze_frame"]["pids"]["05"]["missing_sources"] == ["0x14"]
+
+
+def test_readiness_count_detects_unreceived_stored_code_packet() -> None:
+    link = snapshot_script(
+        [
+            ("03", response("43 01 23 00 00 00 00")),
+            ("07", response("47 00 00 00 00 00 00")),
+            ("01 01", response("41 01 82 07 25 04")),
+            ("02 00 00", response("42 00 00 00 00 00 00")),
+        ]
+    )
+    snapshot = read_snapshot(link)
+    assert snapshot["status"] == "partial"
+    assert snapshot["stored_count_mismatches"] == {"0x12": {"reported": 2, "observed": 1}}
