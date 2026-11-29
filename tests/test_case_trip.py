@@ -25,6 +25,55 @@ def settings(tmp_path: Path) -> Path:
     return path
 
 
+def test_fuel_diagnostic_stream_and_evidence_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = settings(tmp_path)
+    stop = Event()
+    link = snapshot_script(
+        [
+            ("01 00", response("41 00 2e 00 00 01")),
+            ("01 03", response("41 03 02 00 00 00")),
+            ("01 05", response("41 05 78")),
+            ("01 06", response("41 06 70")),
+            ("01 07", response("41 07 90")),
+        ]
+    )
+    monkeypatch.setitem(
+        sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=lambda: nullcontext(link))
+    )
+
+    class Stream(io.StringIO):
+        def write(self, value: str) -> int:
+            if json.loads(value)["status"] == "ok":
+                stop.set()
+            return super().write(value)
+
+    stream = Stream()
+    assert record_case(case, 0x12, stop, stream, fuel_diagnostics=True) == 0
+    evidence = list((tmp_path / "archive" / "fuel-diagnostics").glob("*.csv*"))
+    assert len(evidence) == 1
+    assert evidence[0].suffix == ".csv"
+    assert evidence[0].stat().st_mode & 0o777 == 0o600
+    with evidence[0].open(newline="") as saved:
+        support, row = list(csv.DictReader(saved))
+    assert json.loads(support["raw_json"])["00"]["raw_frames"]
+    assert json.loads(row["raw_json"])["03"]["zero_fill_bytes"] == 2
+    latest = json.loads(stream.getvalue().splitlines()[-1])
+    assert latest["status"] == "ok"
+    assert latest["fuel_system_1"] == row["fuel_system_1"] == "Closed loop · oxygen sensor feedback"
+    assert latest["fuel_system_2"] == "Not reported"
+    assert latest["coolant_c"] == 80
+    assert latest["short_trim_b1_pct"] == -12.5
+    assert latest["long_trim_b1_pct"] == 12.5
+    assert "speed_kph" not in row
+    assert not link.steps
+    assert link.writes[-4:] == _RELEASE
+    page, status = refresh(case, "refresh")
+    assert status == 0
+    assert embedded(page)["trips"] == []
+
+
 def test_saved_and_unfinished_trips_share_capture_order(tmp_path: Path) -> None:
     case = settings(tmp_path)
     archive = tmp_path / "archive"

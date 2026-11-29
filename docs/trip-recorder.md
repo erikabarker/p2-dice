@@ -8,6 +8,18 @@ the live chart between speed, engine load and fuel rate, or change display
 units. The recorder keeps collecting the same supported signals. After
 parking, choose **Stop and save** to add the recording to the private case.
 
+For a mixture check, select **Fuel diagnostics** in Trips before starting.
+The app records fuel-system status (both reported systems), coolant temperature,
+and the short- and long-term fuel corrections for bank 1. Positive trim means
+the controller is adding fuel and negative trim means it is subtracting fuel.
+Use the loop status and coolant temperature to distinguish warm closed-loop
+operation from warm-up. A trim value alone does not identify a failing part.
+**Show saved fuel recordings** opens the private case's `fuel-diagnostics`
+directory. Its CSV files keep status labels, °C, signed percentages, raw replies
+and elapsed times. A partial sample preserves each missing signal's reason.
+The CLI accepts `--fuel-diagnostics` for the same four Mode 01 PIDs (03/05/06/07).
+See the [OBD PID reference](https://help.emtronaustralia.com.au/emtune/Newtopic2.html).
+
 The highway comparison groups observed intervals from 50 to under 75 mph in
 5 mph ranges. Both endpoint speeds must fall in the same range, at most five
 seconds apart. Each row shows measured time, time-weighted calculated engine
@@ -28,7 +40,8 @@ uv run --locked python -m p2_dice.trip_recorder "$HOME/Data/p2-dice/trip.csv" --
 
 Use a new path in your private local data directory. Files are created with owner-only mode 0600; existing files are preserved.
 There is no arbitrary-request argument. The separate native trip link permits only
-Mode 01 support bitmaps 00/20/40 and telemetry PIDs 0D/5E/10/0C/04. The selected ECU
+Mode 01 support bitmaps 00/20/40, road PIDs 0D/5E/10/0C/04 and the four fuel
+diagnostic PIDs above. The selected ECU
 must advertise a PID before it is requested. The recorder uses the existing ISO
 9141-2 initialization and filter/channel/protocol cleanup. Ctrl-C attempts that
 cleanup, flushes retained rows and exits 130. Communication errors stop recording,

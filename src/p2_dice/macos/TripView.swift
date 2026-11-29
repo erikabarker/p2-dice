@@ -4,6 +4,8 @@ struct TripView: View {
   @ObservedObject var store: CaseStore
   private typealias LocalState<T> = SwiftUI.State<T>
   @LocalState private var source = ""
+  @LocalState private var fuelDiagnostics = false
+  @LocalState private var fuelFolder: URL?
   @AppStorage("TripMetricUnits") private var metric = false
   private var data: CaseData? { store.data }
   private func value(_ number: Double?, _ unit: String) -> String {
@@ -21,6 +23,16 @@ struct TripView: View {
         }
         .pickerStyle(.segmented).frame(width: 120)
       }
+      Picker(
+        "Recording",
+        selection: Binding(
+          get: { store.tripActive ? live.fuelDiagnostics : fuelDiagnostics },
+          set: { fuelDiagnostics = $0 }
+        )
+      ) {
+        Text("Road signals").tag(false)
+        Text("Fuel diagnostics").tag(true)
+      }.pickerStyle(.segmented).disabled(store.tripActive)
       Picker(
         "OBD responder",
         selection: Binding(get: { store.tripActive ? live.source : source }, set: { source = $0 })
@@ -40,7 +52,7 @@ struct TripView: View {
         }.font(.caption)
       }
       HStack {
-        Button("Start while parked") { store.startTrip(source) }
+        Button("Start while parked") { store.startTrip(source, fuelDiagnostics: fuelDiagnostics) }
           .disabled(store.busy || store.adapters != 1 || !store.tripSources.contains(source))
         Button("Stop and save") { store.stopTrip() }.disabled(
           !store.tripActive || store.tripStopping)
@@ -51,7 +63,8 @@ struct TripView: View {
       Text(live.source.isEmpty ? live.state : live.source + " · " + live.state).foregroundStyle(
         .cyan)
       if let row = live.latest {
-        Text(row.timestamp_utc).font(.system(.caption, design: .monospaced))
+        Text((live.fuelDiagnostics ? "Fuel diagnostics · " : "Road signals · ") + row.timestamp_utc)
+          .font(.system(.caption, design: .monospaced))
         if store.tripActive {
           TimelineView(.periodic(from: .now, by: 1)) { clock in
             if let time = row.timestamp, clock.date.timeIntervalSince(time) > 5 {
@@ -59,7 +72,32 @@ struct TripView: View {
             }
           }
         }
-        if row.measured {
+        if row.measured && live.fuelDiagnostics {
+          Grid(alignment: .leading, horizontalSpacing: 14) {
+            GridRow {
+              Text("Fuel system 1")
+              Text(row.fuel_system_1 ?? missing(row, "03"))
+            }
+            GridRow {
+              Text("Fuel system 2")
+              Text(row.fuel_system_2 ?? missing(row, "03"))
+            }
+            GridRow {
+              Text("Coolant")
+              Text(
+                row.coolant_c.map { value(metric ? $0 : $0 * 9 / 5 + 32, metric ? "°C" : "°F") }
+                  ?? missing(row, "05"))
+            }
+            GridRow {
+              Text("Short-term trim · bank 1")
+              Text(row.short_trim_b1_pct.map { value($0, "%") } ?? missing(row, "06"))
+            }
+            GridRow {
+              Text("Long-term trim · bank 1")
+              Text(row.long_trim_b1_pct.map { value($0, "%") } ?? missing(row, "07"))
+            }
+          }.monospacedDigit()
+        } else if row.measured {
           Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
             GridRow {
               Text("Road speed")
@@ -86,7 +124,7 @@ struct TripView: View {
           Text("— means no reading this sample.").font(.caption).foregroundStyle(.secondary)
         }
       }
-      if live.samples > 0 {
+      if live.samples > 0 && !live.fuelDiagnostics {
         Text(
           "Observed distance · "
             + value(
@@ -99,7 +137,26 @@ struct TripView: View {
             + value(live.rpmCoverage > 0 ? live.stoppedRunningSeconds : nil, "s")
         ).font(.caption)
       }
+      if let fuelFolder {
+        Button("Show saved fuel recordings") { NSWorkspace.shared.open(fuelFolder) }
+      }
+    }.task(id: store.tripActive) {
+      struct Settings: Decodable { let archive: String }
+      guard let path = try? store.resourcePath("case-path") else { return }
+      let file = URL(fileURLWithPath: path)
+      guard let bytes = try? Data(contentsOf: file),
+        let settings = try? JSONDecoder().decode(Settings.self, from: bytes)
+      else { return }
+      let folder = URL(
+        fileURLWithPath: settings.archive, relativeTo: file.deletingLastPathComponent()
+      )
+      .standardizedFileURL.appendingPathComponent("fuel-diagnostics", isDirectory: true)
+      fuelFolder = FileManager.default.fileExists(atPath: folder.path) ? folder : nil
     }
+  }
+
+  private func missing(_ row: TripSample, _ pid: String) -> String {
+    row.signal_status?[pid]?.replacingOccurrences(of: "_", with: " ") ?? "—"
   }
 
   var body: some View {

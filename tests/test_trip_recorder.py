@@ -39,6 +39,40 @@ def rows(output: io.StringIO) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(output.getvalue())))
 
 
+def test_fuel_profile_retains_unknown_loop_status_and_missing_values() -> None:
+    link = snapshot_script(
+        [
+            ("01 00", response("41 00 2a 00 00 00")),
+            ("01 03", response("41 03 03 10")),
+            ("01 05", response("41 05 60", 0x13)),
+            ("01 07", response("7f 01 12")),
+        ]
+    )
+    output = io.StringIO()
+    record_trip(link, output, source=0x12, samples=1, fuel_diagnostics=True)
+    _, row = rows(output)
+    detail = json.loads(row["raw_json"])
+    assert row["status"] == "partial"
+    assert row["fuel_system_1"] == "Unrecognized (0x03)"
+    assert row["fuel_system_2"] == "Closed loop · feedback fault"
+    assert row["short_trim_b1_pct"] == row["long_trim_b1_pct"] == row["coolant_c"] == ""
+    assert [detail[k]["status"] for k in ("05", "06", "07")] == [
+        "no_reply",
+        "unsupported",
+        "negative_response",
+    ]
+    assert not link.steps
+
+
+def test_fuel_profile_stops_if_none_of_its_signals_are_supported() -> None:
+    link = snapshot_script([("01 00", response("41 00 00 18 00 01"))])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="none of the four"):
+        record_trip(link, output, source=0x12, samples=1, fuel_diagnostics=True)
+    assert [row["status"] for row in rows(output)] == ["support", "error"]
+    assert not link.steps
+
+
 def test_records_standard_units_raw_replies_and_only_selected_source() -> None:
     mixed = response("41 0d 01", 0x13) + response("41 0d 64")
     link = snapshot_script(support() + sample(speed=mixed))
