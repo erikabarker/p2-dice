@@ -11,6 +11,11 @@ dependencies = []
 [project.scripts]
 p2-dice = "p2_dice.cli:main"
 
+[project.optional-dependencies]
+wiring = [
+    "pypdf>=7.2.0",
+]
+
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"

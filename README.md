@@ -60,3 +60,15 @@ The target is independent module diagnostics and customization: a complete contr
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development commands and instructions for reporting hardware observations. The project uses the [GNU General Public License, version 2 only](LICENSE).
+
+### Factory wiring references
+
+For a private local copy of Volvo's 2004 *Wiring Diagram V70/XC70/V70R/XC90*
+(TP 3971202), generate its component index with
+`uv run --locked --extra wiring python -m p2_dice.wiring MANUAL.pdf`.
+The command writes JSON to standard output. Keep the PDF and generated JSON in
+private local data. It verifies the archival copy's SHA-256 before applying its
+physical page map. The index identifies schematic, location and reference pages
+and retains alternative descriptions with their source pages. The manual covers
+several models and equipment packages. A component entry does not establish
+installation on a particular vehicle.
