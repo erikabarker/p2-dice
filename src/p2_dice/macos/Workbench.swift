@@ -35,6 +35,16 @@ struct Workbench: View {
   @StateObject private var store = CaseStore()
   @ViewState private var selected = "ECM"
   @ViewState private var mode = "Vehicle plan"
+  @ViewState private var lampCode: String?
+  @ViewState private var lampFilter = ""
+  private var lamps: [CaseData.Lamp] {
+    (store.data?.lighting ?? []).filter { lamp in
+      lampFilter.isEmpty
+        || [lamp.name, lamp.code, lamp.region].joined(separator: " ")
+          .localizedCaseInsensitiveContains(lampFilter)
+    }
+  }
+  private var activeLamp: CaseData.Lamp? { lamps.first { $0.code == lampCode } ?? lamps.first }
   @ViewState private var network = "All"
   @ViewState private var search = ""
   @ViewState private var provider = "codex"
@@ -60,7 +70,8 @@ struct Workbench: View {
           Text("Vehicle plan").tag("Vehicle plan")
           Text("Catalog").tag("Catalog")
           Text("Trips").tag("Trips")
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 240)
+          Text("Lighting").tag("Lighting")
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 320)
         Button {
           agent = true
         } label: {
@@ -90,6 +101,8 @@ struct Workbench: View {
               Spacer()
               Text("Functional links · approximate locations")
             }.font(.caption).padding(.horizontal).padding(.bottom, 10)
+          } else if mode == "Lighting" {
+            LampList(rows: lamps, selected: activeLamp?.code, filter: $lampFilter) { lampCode = $0 }
           } else if mode == "Trips" {
             TripView(data: store.data)
           } else {
@@ -123,8 +136,20 @@ struct Workbench: View {
           Divider()
           activity.frame(height: 175)
         }.frame(minWidth: 435)
-        ScrollView { inspector.padding(16).frame(maxWidth: .infinity, alignment: .leading) }
-          .frame(minWidth: 240, idealWidth: 295, maxWidth: 390)
+        ScrollView {
+          Group {
+            if mode == "Lighting" {
+              if let lamp = activeLamp {
+                LampInspector(lamp: lamp, manual: store.data?.wiring?.source.factoryManual) {
+                  sheet = $0
+                }
+              }
+            } else {
+              inspector
+            }
+          }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minWidth: 240, idealWidth: 295, maxWidth: 390)
       }
       Divider()
       HStack {
