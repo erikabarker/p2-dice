@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
 
                 with trip_link() as link:
                     report = read_capabilities(link)
-            except (ImportError, OSError) as error:
+            except (ImportError, OSError, ValueError) as error:
                 if report is None:
                     report = _report()
                     report["error"] = str(error)

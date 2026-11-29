@@ -170,3 +170,22 @@ def test_source_first_seen_on_later_page_keeps_missing_initial_bitmap() -> None:
     assert late["signals"]["speed_kph"] == "unknown"
     assert late["signals"]["fuel_rate_lph"] == "not_advertised"
     assert not link.steps
+
+
+@pytest.mark.parametrize(
+    "error", [ValueError("Invalid USB configuration descriptor"), OSError("No interface")]
+)
+def test_native_setup_failure_saves_partial_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def native_link() -> None:
+        raise error
+
+    monkeypatch.setitem(sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=native_link))
+    output = tmp_path / "capabilities.json"
+    assert main([str(output)]) == 1
+    result = json.loads(output.read_text())
+    assert result["status"] == "partial"
+    assert result["error"] == str(error)
+    assert result["sources"] == []
+    assert output.stat().st_mode & 0o777 == 0o600
