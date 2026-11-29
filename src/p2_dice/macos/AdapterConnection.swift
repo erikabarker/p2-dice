@@ -16,6 +16,7 @@ func diceCount() -> Int? {
   var iterator: io_iterator_t = 0
   guard IOServiceGetMatchingServices(kIOMainPortDefault, properties, &iterator) == KERN_SUCCESS
   else { return nil }
+  if iterator == IO_OBJECT_NULL { return 0 }
   defer { IOObjectRelease(iterator) }
   var count = 0
   while true {

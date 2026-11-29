@@ -67,6 +67,15 @@ def outcome(path: Path) -> dict[str, str]:
                 lines.append(
                     f"{source} · {section}: " + ", ".join(sorted(statuses)).replace("_", " ")
                 )
+    for pid, query in report.get("freeze_frame", {}).get("pids", {}).items():
+        any_reply |= bool(query.get("responses"))
+        status = query["status"]
+        missing = query.get("missing_sources", [])
+        if status not in ("replied", "no_freeze_frame") or missing:
+            detail = status.replace("_", " ")
+            if missing:
+                detail += " · missing " + ", ".join(missing)
+            lines.append(f"Freeze frame PID {pid}: {detail}")
     for source, counts in report.get("stored_count_mismatches", {}).items():
         lines.append(
             f"{source} · incomplete stored-code read: {counts['observed']} observed of {counts['reported']} reported"

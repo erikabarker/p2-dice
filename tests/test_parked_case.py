@@ -8,6 +8,7 @@ from test_snapshot import response, snapshot_script
 
 from p2_dice import _iokit
 from p2_dice.case_app import main, refresh
+from p2_dice.parked import outcome
 
 
 def test_connection_session_archives_a_realistic_read_and_failed_retry(
@@ -47,3 +48,19 @@ def test_connection_session_archives_a_realistic_read_and_failed_retry(
     assert "No validated ECU reply" in final["last_parked_session"]["summary"]
     assert "0 codes" not in final["last_parked_session"]["summary"]
     assert len(list((tmp_path / "scans").glob("parked-*.json"))) == 2
+
+
+def test_partial_freeze_query_identifies_the_missing_respondent(tmp_path: Path) -> None:
+    path = tmp_path / "parked.json"
+    row = {"source_address": "0x12", "status": "replied", "dtcs": []}
+    report = {key: {"status": "replied", "responses": [row]} for key in ("stored", "pending")}
+    report.update(
+        time="2026-01-01T12:00:00Z",
+        status="partial",
+        readiness={"status": "no_reply", "responses": []},
+        freeze_frame={
+            "pids": {"05": {"status": "replied", "responses": [row], "missing_sources": ["0x13"]}}
+        },
+    )
+    path.write_text(json.dumps(report))
+    assert "Freeze frame PID 05: replied · missing 0x13" in outcome(path)["summary"]
