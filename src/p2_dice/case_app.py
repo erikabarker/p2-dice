@@ -117,8 +117,12 @@ def refresh(
                             path.resolve()
                             for path in [
                                 *[base / s for s in case.get("trips", [])],
-                                *sorted(archive.glob("trip-*.csv")),
-                                *sorted(archive.glob("trip-*.csv.partial")),
+                                *sorted(
+                                    [
+                                        *archive.glob("trip-*.csv"),
+                                        *archive.glob("trip-*.csv.partial"),
+                                    ]
+                                ),
                             ]
                         )
                     ),

@@ -25,6 +25,17 @@ def settings(tmp_path: Path) -> Path:
     return path
 
 
+def test_saved_and_unfinished_trips_share_capture_order(tmp_path: Path) -> None:
+    case = settings(tmp_path)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    names = ["trip-20260115.csv.partial", "trip-20260116.csv", "trip-20260117.csv.partial"]
+    for name in reversed(names):
+        (archive / name).write_text("elapsed_s,speed_kph,fuel_rate_lph\n0,60,3\n1,60,3\n")
+    page, _ = refresh(case, "refresh")
+    assert [entry["name"] for entry in embedded(page)["trips"]] == names
+
+
 def install_link(monkeypatch: pytest.MonkeyPatch, link: ScriptedLink, stop: Event) -> None:
     def write(data: bytes) -> None:
         link.write(data)
