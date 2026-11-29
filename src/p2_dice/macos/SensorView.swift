@@ -1,8 +1,11 @@
 import SwiftUI
 
+private typealias SensorSheetState<Value> = SwiftUI.State<Value>
+
 struct SensorView: View {
   @ObservedObject var store: CaseStore
   @AppStorage("TripMetricUnits") private var metric = false
+  @SensorSheetState private var componentTest = false
 
   private func display(_ value: Double, unit: String) -> String {
     let amount: Double
@@ -21,6 +24,8 @@ struct SensorView: View {
       HStack {
         Text("Sensors").font(.title2.bold())
         Spacer()
+        Button("Component tests…") { componentTest = true }
+          .sheet(isPresented: $componentTest) { ComponentTest(store: store) }
         Button("Read sensors", systemImage: "waveform.path.ecg") { store.run("native-sensors") }
           .disabled(store.busy || store.tripActive)
       }.padding([.horizontal, .top])
@@ -73,6 +78,7 @@ struct SensorView: View {
 struct SensorSources: View {
   let reports: [SensorEvidence]
   @AppStorage("TripMetricUnits") private var metric = false
+  @SensorSheetState private var componentTest = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
