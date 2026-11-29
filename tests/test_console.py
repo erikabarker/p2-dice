@@ -79,6 +79,72 @@ def test_manual_must_match_index_and_index_cannot_inject_a_local_url(tmp_path: P
     assert "local_url" not in embedded(remote)["wiring"]["source"]
 
 
+def test_repair_followup_tracks_the_reporting_source_across_partial_scans(tmp_path: Path) -> None:
+    def reply(source: str, **fields: object) -> dict:
+        return {"source_address": source, "status": "replied", **fields}
+
+    def scan(name: str, stored: list, pending: list, readiness: list) -> str:
+        file = tmp_path / name
+        file.write_text(
+            json.dumps(
+                {
+                    "status": "partial",
+                    "stored": {"responses": stored},
+                    "pending": {"responses": pending},
+                    "readiness": {"responses": readiness},
+                }
+            )
+        )
+        return str(file)
+
+    before = scan("one.json", [], [reply("0x12", dtcs=["P0456"])], [])
+    after = scan(
+        "two.json",
+        [reply("0x12", dtcs=[])],
+        [reply("0x13", dtcs=[])],
+        [
+            reply("0x13", monitors={"evap": "complete"}),
+            reply("0x12", monitors={"evap": "incomplete"}),
+        ],
+    )
+    multipacket = scan(
+        "three.json", [reply("0x12", dtcs=["P0123"]), reply("0x12", dtcs=["P0456"])], [], []
+    )
+    missing_packet = Path(scan("four.json", [reply("0x12", dtcs=["P0123"])], [], []))
+    incomplete = json.loads(missing_packet.read_text())
+    incomplete["stored_count_mismatches"] = {"0x12": {"reported": 2, "observed": 1}}
+    missing_packet.write_text(json.dumps(incomplete))
+    out = tmp_path / "case.html"
+    assert (
+        main(
+            [
+                "module-console",
+                str(out),
+                "--snapshot",
+                before,
+                "--snapshot",
+                after,
+                "--snapshot",
+                multipacket,
+                "--snapshot",
+                str(missing_packet),
+            ]
+        )
+        == 0
+    )
+    assert embedded(out)["evap_followup"] == [
+        {
+            "source": "0x12",
+            "history": [
+                {"session": 0, "stored": "unknown", "pending": "present", "readiness": "unknown"},
+                {"session": 1, "stored": "absent", "pending": "unknown", "readiness": "incomplete"},
+                {"session": 2, "stored": "present", "pending": "unknown", "readiness": "unknown"},
+                {"session": 3, "stored": "unknown", "pending": "unknown", "readiness": "unknown"},
+            ],
+        }
+    ]
+
+
 @pytest.mark.parametrize("payload", [{}, {"status": "complete", "stored": 4}, []])
 def test_invalid_snapshot_returns_error_without_creating_output(
     tmp_path: Path, payload: object

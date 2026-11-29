@@ -61,6 +61,7 @@ const views = [
 	"Controllers",
 	"Diagnostic records",
 	"Drawing sheets",
+	"Repair findings",
 ];
 let view = 1,
 	selected = 0;
@@ -90,6 +91,7 @@ function switchView(i, q = "", initialSelection = 0) {
 		"Search controller, reading or function",
 		"Search saved diagnostic records",
 		"Search drawing title or PDF page",
+		"Search fault code or reporting source",
 	][i];
 	Array.from(el("nav").children).forEach((b, j) =>
 		b.setAttribute("aria-pressed", String(i === j)),
@@ -384,6 +386,40 @@ function renderSession(d, s, i) {
 	link(g, s.name, s.source_uri);
 	add(g, "p", "SHA-256 " + s.sha256, "meta");
 }
+function renderEvap(d, finding) {
+	add(d, "div", "P0456 · Source " + finding.source, "kicker");
+	add(d, "h2", "Small fuel-vapor leak");
+	const last = finding.history.at(-1);
+	const bothAbsent = last.stored === "absent" && last.pending === "absent";
+	let headline = "Evidence is incomplete";
+	let next = "Read stored codes, pending codes and EVAP readiness from this source again.";
+	if (last.stored === "present" || last.pending === "present") {
+		headline = "P0456 reported";
+		next = "Inspect the cap sealing surface and accessible vapor-hose connections. If the cause is unclear, an EVAP smoke test can pinpoint an escaping seal or hose before a part is ordered.";
+	} else if (bothAbsent && last.readiness === "incomplete") {
+		headline = "Waiting for the EVAP self-test";
+		next = "Read again after ordinary driving and parking. A documented recurring leak or persistent refueling symptom can be investigated while the monitor is incomplete.";
+	} else if (bothAbsent && last.readiness === "complete") {
+		headline = "EVAP monitor complete · P0456 absent";
+		next = "Record this check and watch for recurrence. A completed monitor is one observation of an intermittent leak.";
+	}
+	add(d, "h3", headline);
+	add(d, "p", next);
+	const records = group(d, "Evidence in supplied order");
+	table(records, ["Record", "Stored P0456", "Pending P0456", "EVAP monitor"],
+		finding.history.map((r) => [sessionName(sessions[r.session], r.session), r.stored, r.pending, r.readiness]));
+	const explanation = group(d, "What the car measures");
+	add(explanation, "p", "Volvo describes an electric air pump that checks the fuel-vapor system after shutdown. The engine controller compares pump current against a reference. A small leak can trigger this code without identifying the leaking part.");
+	add(explanation, "p", "The leak-detection air pump and the pump supplying fuel to the engine do different jobs. A fuel-delivery diagnosis needs its own pressure or electrical evidence.");
+	link(explanation, "Volvo monitor description · pages 9–13", "https://cdn.volvotechinfo.com/resources/mode06/MY04-05B5254TB5244TB6294TS-S60VXC70XC90.pdf#page=9");
+	const inspection = add(d, "details");
+	add(inspection, "summary", "What would justify a repair?");
+	bullets(inspection, [
+		"Visible grit on the cap’s sealing surface: wipe it away with a clean lint-free cloth, refit the cap and check the next completed monitor.",
+		"Visible smoke escaping at a vapor-line connection during an EVAP leak test: repair the identified joint, then repeat the leak test.",
+		"A suspected fuel-delivery fault: compare measured fuel pressure with the engine specification before choosing a fuel pump or sensor.",
+	]);
+}
 function render() {
 	const q = el("query").value.trim().toLowerCase(),
 		system = el("system").value;
@@ -407,6 +443,8 @@ function render() {
 		records = (wiring?.page_catalog ?? [])
 			.filter((p) => p.kind === "schematic" || p.kind === "component_location")
 			.map((p) => [String(p.page), p.title || "Untitled sheet", p]);
+	if (view === 4)
+		records = data.evap_followup.map((f) => ["P0456", "Fuel-vapor leak · " + f.source, f]);
 	records = records.filter(([code, label, o]) =>
 		[
 			code,
@@ -434,6 +472,7 @@ function render() {
 			"controller references",
 			"diagnostic records",
 			"drawing sheets",
+			"repair findings",
 		][view];
 	const choose = (i) => {
 		selected = i;
@@ -445,6 +484,7 @@ function render() {
 		if (view === 0) renderPart(d, o);
 		else if (view === 1) renderModule(d, o);
 		else if (view === 3) renderSheet(d, o);
+		else if (view === 4) renderEvap(d, o);
 		else if (o.data) renderSession(d, o, sessions.indexOf(o));
 		else {
 			add(d, "div", "Imported diagnostic trace", "kicker");
@@ -467,6 +507,8 @@ function render() {
 				? "No records match this search."
 				: view === 0
 					? "Supply a local wiring index to browse drawings."
+					: view === 4
+						? "No P0456 finding in the supplied stored or pending replies."
 					: "No records supplied.",
 			"empty",
 		);
@@ -475,13 +517,15 @@ function render() {
 		"Catalog functions describe the module. Installed identity requires diagnostic evidence from the vehicle.",
 		"Saved captures are historical. An emissions reply address alone does not identify a Volvo controller.",
 		"Page numbers follow the PDF viewer. Model and equipment headings on each sheet determine applicability.",
+		"Findings follow the reporting controller through the supplied snapshots. Unknown means the record lacks a consistent answer.",
 	][view];
 }
 el("query").oninput = el("system").onchange = () => {
 	selected = 0;
 	render();
 };
-switchView(
+if (location.hash === "#repair") switchView(4);
+else switchView(
 	view,
 	"",
 	Math.max(

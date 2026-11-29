@@ -11,6 +11,8 @@ uv run --locked p2-dice module-console case.html --wiring wiring-index.json --ma
 open case.html
 ```
 
+Open **Repair findings** to follow a reported P0456 across stored codes, pending codes and the EVAP monitor. Each row uses the same reporting address. Missing replies stay unknown. The result includes the next discriminating check and a link to Volvo’s monitor description.
+
 The controller catalog describes factory-documented inputs and functions. Select a controller to see its qualifications and matched V70/XC70 wiring references. Drawing sheets link back to the indexed components. Only the verified local PDF can be embedded. Component designations also cover other models in the shared manual and do not establish installation on an individual car.
 
 To add a recorded diagnostic exchange, supply `--cem-trace PATH` or `--ecm-trace PATH`. The parsers correlate the request and reply before reporting a CEM hardware part number or manufacturer-specific ECM fault codes. They can also run independently with `import-cem-identification` and `import-ecm-dtcs`. Trace ownership must be established separately. These import operations do not connect to the car. [CEM capture format](docs/cem-identification.md) · [ECM capture format](docs/ecm-dtc-traces.md)

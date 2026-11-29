@@ -34,6 +34,54 @@ def _snapshot(path: Path) -> dict:
     }
 
 
+def _evap_followup(sessions: list[dict]) -> list[dict]:
+    sources = {
+        row["source_address"]
+        for session in sessions
+        for key in ("stored", "pending")
+        for row in session["data"][key].get("responses", [])
+        if row.get("status") == "replied"
+        and isinstance(row.get("dtcs"), list)
+        and "P0456" in row["dtcs"]
+        and isinstance(row.get("source_address"), str)
+    }
+    results = []
+    for source in sorted(sources):
+        history = []
+        for i, session in enumerate(sessions):
+            data = session["data"]
+            point: dict[str, str | int] = {"session": i}
+            for key in ("stored", "pending", "readiness"):
+                values = set()
+                for row in data[key].get("responses", []):
+                    if row.get("source_address") != source or row.get("status") != "replied":
+                        continue
+                    if key == "readiness":
+                        monitors = row.get("monitors")
+                        value = monitors.get("evap") if isinstance(monitors, dict) else None
+                        if value in ("complete", "incomplete", "unsupported"):
+                            values.add(value)
+                    elif isinstance(row.get("dtcs"), list) and all(
+                        isinstance(code, str) for code in row["dtcs"]
+                    ):
+                        values.add("present" if "P0456" in row["dtcs"] else "absent")
+                value = (
+                    values.pop()
+                    if len(values) == 1
+                    else ("present" if "present" in values else "unknown")
+                )
+                if (
+                    value == "absent"
+                    and key == "stored"
+                    and source in data.get("stored_count_mismatches", {})
+                ):
+                    value = "unknown"
+                point[key] = value
+            history.append(point)
+        results.append({"source": source, "history": history})
+    return results
+
+
 def build_console(
     output: Path,
     snapshots: list[Path],
@@ -77,11 +125,13 @@ def build_console(
                     raise ValueError("The PDF does not match the indexed manual")
             source["local_url"] = manual.resolve().as_uri()
 
+    sessions = [_snapshot(path) for path in snapshots]
     payload = {
         "modules": MODULES,
         "wiring": index,
         "captures": captures or [],
-        "sessions": [_snapshot(path) for path in snapshots],
+        "sessions": sessions,
+        "evap_followup": _evap_followup(sessions),
     }
     assets = files("p2_dice")
     template = assets.joinpath("console.html").read_text(encoding="utf-8")
