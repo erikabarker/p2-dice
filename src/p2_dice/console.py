@@ -88,7 +88,10 @@ def build_console(
     wiring: Path | None = None,
     manual: Path | None = None,
     captures: list[dict] | None = None,
+    trips: list[Path] | None = None,
+    fills: Path | None = None,
 ) -> None:
+    from p2_dice.fill_log import fill_intervals
     from p2_dice.modules import MODULES
 
     index = None
@@ -126,7 +129,14 @@ def build_console(
             source["local_url"] = manual.resolve().as_uri()
 
     sessions = [_snapshot(path) for path in snapshots]
+    trip_reports = []
+    if trips:
+        from p2_dice.trip import trip_efficiency
+
+        trip_reports = [{"name": path.name, "summary": trip_efficiency(path)} for path in trips]
     payload = {
+        "trips": trip_reports,
+        "fills": fill_intervals(fills) if fills else [],
         "modules": MODULES,
         "wiring": index,
         "captures": captures or [],

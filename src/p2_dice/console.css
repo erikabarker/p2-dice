@@ -153,6 +153,41 @@ nav button[aria-pressed="true"] {
 	gap: 10px;
 	margin-bottom: 14px;
 }
+[hidden] {
+	display: none !important;
+}
+.network-lane {
+	margin: 20px 0;
+	border-left: 3px solid #527d84;
+	padding-left: 14px;
+}
+.network-nodes {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+	gap: 8px;
+	margin-top: 8px;
+}
+.network-node {
+	display: grid;
+	align-content: start;
+	gap: 2px;
+	text-align: left;
+	background: white;
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: 10px 12px;
+}
+.network-node strong {
+	color: var(--blue);
+	font: 650 0.9rem ui-monospace, monospace;
+}
+.network-node span, .network-node small {
+	font-size: 0.82rem;
+}
+.network-node small { color: var(--muted); }
+.network-node .observed { color: #155941; }
+.network-node:hover { background: var(--tint); }
 .controls input,
 .controls select {
 	border: 1px solid var(--line);

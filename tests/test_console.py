@@ -16,6 +16,28 @@ def embedded(path: Path) -> dict:
     return json.loads(match[1])
 
 
+def test_console_uses_complete_fill_intervals_and_restarts_after_missing_receipts(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "fills.csv"
+    log.write_text(
+        "odometer_mi,us_gallons,fill\n"
+        "10,4,partial\n20,12,full\n100,4,partial\n220,6,full\n"
+        "440,10,restart\n640,8,full\n700,3,partial\n"
+    )
+    page = tmp_path / "case.html"
+    assert main(["module-console", str(page), "--fills", str(log)]) == 0
+    assert [row["us_mpg"] for row in embedded(page)["fills"]] == [20.0, 25.0]
+
+
+def test_console_rejects_out_of_order_receipts(tmp_path: Path) -> None:
+    log = tmp_path / "fills.csv"
+    log.write_text("odometer_mi,us_gallons,fill\n150,12,full\n120,10,full\n")
+    page = tmp_path / "case.html"
+    assert main(["module-console", str(page), "--fills", str(log)]) == 2
+    assert not page.exists()
+
+
 def test_console_builds_from_an_archived_snapshot_without_inventing_module_identity(
     tmp_path: Path,
 ) -> None:

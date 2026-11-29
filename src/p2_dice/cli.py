@@ -155,6 +155,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     dashboard = commands.add_parser("module-console", help="build an offline electrical workbench")
     dashboard.add_argument("output", type=Path, help="new local HTML file")
     dashboard.add_argument("--snapshot", type=Path, action="append", default=[])
+    dashboard.add_argument(
+        "--trip", type=Path, action="append", default=[], help="driving telemetry CSV"
+    )
+    dashboard.add_argument("--fills", type=Path, help="odometer and fuel receipts CSV")
     dashboard.add_argument("--wiring", type=Path, help="factory component index JSON")
     dashboard.add_argument("--manual", type=Path, help="matching local wiring PDF")
     dashboard.add_argument("--cem-trace", type=Path, help="saved CEM identification exchange")
@@ -179,7 +183,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     records.append(import_cem_identification(args.cem_trace))
                 if args.ecm_trace:
                     records.append(import_ecm_dtcs(args.ecm_trace))
-                build_console(args.output, args.snapshot, args.wiring, args.manual, records)
+                build_console(
+                    args.output,
+                    args.snapshot,
+                    args.wiring,
+                    args.manual,
+                    records,
+                    args.trip,
+                    args.fills,
+                )
                 print(args.output.resolve())
             else:
                 importer = (

@@ -62,6 +62,8 @@ const views = [
 	"Diagnostic records",
 	"Drawing sheets",
 	"Repair findings",
+	"Vehicle network",
+	"Trip efficiency",
 ];
 let view = 1,
 	selected = 0;
@@ -74,8 +76,9 @@ for (const [count, label] of [
 	add(s, "strong", count);
 	add(s, "span", label);
 }
-for (const [i, name] of views.entries()) {
-	const b = add(el("nav"), "button", name);
+for (const i of [5, 6, 1, 0, 3, 2, 4]) {
+	const b = add(el("nav"), "button", views[i]);
+	b.dataset.view = String(i);
 	b.onclick = () => switchView(i);
 }
 for (const system of ["All systems", ...new Set(modules.map((m) => m.system))])
@@ -93,10 +96,80 @@ function switchView(i, q = "", initialSelection = 0) {
 		"Search drawing title or PDF page",
 		"Search fault code or reporting source",
 	][i];
-	Array.from(el("nav").children).forEach((b, j) =>
-		b.setAttribute("aria-pressed", String(i === j)),
+	Array.from(el("nav").children).forEach((b) =>
+		b.setAttribute("aria-pressed", String(i) === b.dataset.view),
 	);
+	const overview = i === 5 || i === 6;
+	el("network").hidden = !overview;
+	document.querySelector(".controls").hidden = overview;
+	document.querySelector(".split").hidden = overview;
+	if (overview) {
+		el("network").setAttribute("aria-label", views[i]);
+		if (i === 5) renderNetwork();
+		else renderTrips();
+		return;
+	}
 	render();
+}
+function renderNetwork() {
+	const panel = el("network");
+	panel.replaceChildren();
+	const count = new Set(captures.map((record) => record.module)).size;
+	add(panel, "h2", "Vehicle network");
+	add(panel, "p", count + " controllers with Volvo-specific replies in the supplied traces.", "sub");
+	const lanes = [
+		["Network gateway", ["CEM"]],
+		["High-speed CAN", ["ECM", "TCM", "BCM", "DEM", "SAS"]],
+		["Low-speed CAN", ["UEM", "CCM", "DIM", "REM", "SWM", "SRS", "DDM", "PDM", "PSM", "AUM", "PHM", "AEM", "RTI"]],
+		["Local signals", ["GSM", "LSM", "SRM"]],
+	];
+	const notes = {
+		CEM: "Connects both CAN networks", TCM: "Automatic", DEM: "AWD", SAS: "DSTC",
+		GSM: "To transmission module", LSM: "To central module", SRM: "To upper module",
+	};
+	for (const [title, codes] of lanes) {
+		const lane = add(panel, "section", null, "network-lane");
+		add(lane, "h3", title);
+		const nodes = add(lane, "div", null, "network-nodes");
+		for (const code of codes) {
+			const index = modules.findIndex((module) => module.code === code);
+			const module = modules[index];
+			const button = add(nodes, "button", null, "network-node");
+			add(button, "strong", code);
+			add(button, "span", module.name);
+			if (notes[code]) add(button, "small", notes[code]);
+			if (captures.some((record) => record.module === code))
+				add(button, "small", "Reply in supplied trace", "observed");
+			button.onclick = () => {
+				switchView(1, "", index);
+				el("detail").setAttribute("tabindex", "-1");
+				el("detail").focus();
+			};
+		}
+	}
+	el("foot").textContent = "Volvo TP 3971202 · V70/XC70 communication sheets, PDF pages 47 and 96. Equipment varies by vehicle. Select a controller for its functions and sources.";
+}
+function renderTrips() {
+	const panel = el("network");
+	panel.replaceChildren();
+	add(panel, "h2", "Trip efficiency");
+	const tripSection = group(panel, "Driving logs");
+	if (data.trips.length) {
+		const format = (value, digits) =>
+			Number.isFinite(value) ? value.toFixed(digits) : "Unavailable";
+		table(tripSection, ["Log", "Recorded mi", "ECU fuel (L)", "US MPG", "Idle min", "Skipped s"],
+			data.trips.map(({name, summary: s}) => [
+				name, format(s.distance_km == null ? null : s.distance_km / 1.609344, 2),
+				format(s.fuel_l, 3), format(s.us_mpg, 1),
+				format(s.idle_s == null ? null : s.idle_s / 60, 1), format(s.skipped_s, 1),
+			]));
+	} else add(tripSection, "p", "No driving logs in this archive. Add a telemetry CSV with --trip.");
+	const receipts = group(panel, "Fuel receipts");
+	if (data.fills.length) {
+		table(receipts, ["From mile", "To mile", "US gal", "US MPG"],
+			data.fills.map((f) => [f.start_mi, f.end_mi, f.us_gallons.toFixed(3), f.us_mpg.toFixed(1)]));
+	} else add(receipts, "p", "Two full fills with every intervening purchase recorded establish the first measured interval. Import receipts with --fills.");
+	el("foot").textContent = "Driving logs cover recorded intervals. Fuel receipts cover all travel between full fills, including city driving.";
 }
 function sourceSection(parent, source) {
 	if (!safeURL(source)) return;
@@ -524,12 +597,4 @@ el("query").oninput = el("system").onchange = () => {
 	selected = 0;
 	render();
 };
-if (location.hash === "#repair") switchView(4);
-else switchView(
-	view,
-	"",
-	Math.max(
-		0,
-		modules.findIndex((m) => m.code === "CEM"),
-	),
-);
+switchView(location.hash === "#repair" ? 4 : location.hash === "#trips" ? 6 : 5);
