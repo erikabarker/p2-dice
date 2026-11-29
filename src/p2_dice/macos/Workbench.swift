@@ -1,0 +1,295 @@
+import AppKit
+import PDFKit
+import SwiftUI
+
+private typealias ViewState<Value> = SwiftUI.State<Value>
+
+@main
+struct XC70Workbench: App {
+  var body: some Scene {
+    WindowGroup("XC70 Workbench") { Workbench() }
+      .defaultSize(width: 1200, height: 760)
+  }
+}
+
+struct SheetPage: Identifiable {
+  let id = UUID()
+  let url: URL
+  let number: Int
+}
+
+struct FactoryPage: NSViewRepresentable {
+  let sheet: SheetPage
+  func makeNSView(context: Context) -> PDFView {
+    let viewer = PDFView()
+    viewer.autoScales = true
+    viewer.displayMode = .singlePageContinuous
+    viewer.document = PDFDocument(url: sheet.url)
+    if let page = viewer.document?.page(at: sheet.number - 1) { viewer.go(to: page) }
+    return viewer
+  }
+  func updateNSView(_ nsView: PDFView, context: Context) {}
+}
+
+struct Workbench: View {
+  @StateObject private var store = CaseStore()
+  @ViewState private var selected = "ECM"
+  @ViewState private var mode = "Vehicle plan"
+  @ViewState private var network = "All"
+  @ViewState private var search = ""
+  @ViewState private var provider = "codex"
+  @ViewState private var question = ""
+  @ViewState private var agent = false
+  @ViewState private var probe = false
+  @ViewState private var sheet: SheetPage?
+  @ViewState private var replay: [String] = []
+  @ViewState private var logFilter = ""
+  @ViewState private var playback: Task<Void, Never>?
+  @Environment(\.accessibilityReduceMotion) private var reducedMotion
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Image(systemName: "car.side").font(.title2).foregroundStyle(.cyan)
+        VStack(alignment: .leading) {
+          Text("XC70").font(.title2.bold())
+          Text("2004  /  Electrical workbench").font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Picker("View", selection: $mode) {
+          Text("Vehicle plan").tag("Vehicle plan")
+          Text("Catalog").tag("Catalog")
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 185)
+        Button {
+          agent = true
+        } label: {
+          Label("Ask agent", systemImage: "bubble.left.and.bubble.right")
+        }
+      }.padding()
+      Divider()
+      if let error = store.loadError {
+        Text("Case data unavailable · \(error)").foregroundStyle(.orange).textSelection(.enabled)
+          .padding(7)
+      }
+      HSplitView {
+        VStack(spacing: 0) {
+          if mode == "Vehicle plan" {
+            HStack {
+              Text("Vehicle network").font(.title3.bold())
+              Spacer()
+              Picker("Network", selection: $network) {
+                ForEach(["All", "High-speed", "Low-speed"], id: \.self) { Text($0) }
+              }.frame(width: 180)
+            }.padding(.horizontal).padding(.top, 12)
+            VehiclePlan(selection: $selected, filter: network)
+            HStack(spacing: 12) {
+              Text("← FRONT")
+              Text("● High-speed").foregroundStyle(.orange)
+              Text("● Low-speed").foregroundStyle(.cyan)
+              Spacer()
+              Text("Functional links · approximate locations")
+            }.font(.caption).padding(.horizontal).padding(.bottom, 10)
+          } else {
+            TextField("Filter controllers and functions", text: $search).textFieldStyle(
+              .roundedBorder
+            ).padding()
+            List {
+              ForEach(
+                (store.data?.modules ?? []).filter {
+                  search.isEmpty
+                    || ([$0.code, $0.name, $0.system] + $0.reads + $0.controls).joined(
+                      separator: " "
+                    ).localizedCaseInsensitiveContains(search)
+                }
+              ) { item in
+                Button {
+                  selected = item.code
+                } label: {
+                  HStack {
+                    Text(item.code).font(.system(.body, design: .monospaced).bold()).frame(
+                      width: 62, alignment: .leading
+                    ).foregroundStyle(.cyan)
+                    Text(item.name)
+                    Spacer()
+                    if selected == item.code { Image(systemName: "checkmark") }
+                  }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+              }
+            }
+          }
+          Divider()
+          activity.frame(height: 175)
+        }.frame(minWidth: 435)
+        ScrollView { inspector.padding(16).frame(maxWidth: .infinity, alignment: .leading) }
+          .frame(minWidth: 240, idealWidth: 295, maxWidth: 390)
+      }
+      Divider()
+      HStack {
+        Button("Refresh archive") { store.run("native-refresh") }
+        Button("Import trace…") {
+          let picker = NSOpenPanel()
+          picker.title = "Choose a trace recorded from this case vehicle"
+          if picker.runModal() == .OK, let url = picker.url {
+            store.run("native-import", [url.path])
+          }
+        }
+        Spacer()
+        if store.busy { ProgressView().controlSize(.small) }
+        Button("Parked signal check…") { probe = true }
+      }.disabled(store.busy).padding(10)
+    }
+    .preferredColorScheme(.dark).frame(minWidth: 750, minHeight: 510)
+    .task { store.reload() }
+    .onDisappear { playback?.cancel() }
+    .alert("Read OBD support while parked?", isPresented: $probe) {
+      Button("Cancel", role: .cancel) {}
+      Button("Read signals") { store.run("native-discover") }
+    } message: {
+      Text(
+        "Connect DiCE to the parked vehicle and Mac. Turn the key to position II with the engine off. This reads supported OBD signals."
+      )
+    }
+    .sheet(item: $sheet) { item in
+      VStack {
+        HStack {
+          Text("Factory manual · PDF page \(item.number)")
+          Spacer()
+          Button("Done") { sheet = nil }
+        }.padding()
+        FactoryPage(sheet: item)
+      }.frame(minWidth: 650, minHeight: 540)
+    }
+    .sheet(isPresented: $agent) { agentPanel }
+  }
+  private var inspector: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("CONTROLLER").font(.caption.bold()).foregroundStyle(.secondary)
+      Text(selected).font(.system(size: 35, weight: .bold, design: .monospaced)).foregroundStyle(
+        .cyan)
+      if let item = store.data?.modules.first(where: { $0.code == selected }) {
+        Text(item.name).font(.headline)
+        Text(item.system).foregroundStyle(.secondary)
+        if let pin = pins.first(where: { $0.id == selected }) {
+          Text(pin.region).font(.callout)
+          if let url = store.data?.wiring?.source.local_url, url.isFileURL {
+            Button {
+              sheet = SheetPage(url: url, number: pin.page)
+            } label: {
+              Label("Factory location · p. \(pin.page)", systemImage: "doc.text.magnifyingglass")
+            }
+          }
+        }
+        Divider()
+        let evidence = store.data?.captures.filter { $0.module == selected } ?? []
+        Text("Archived controller evidence").font(.headline)
+        Text(
+          evidence.isEmpty
+            ? "No named capture in this case." : evidence.map(\.summary).joined(separator: "\n")
+        )
+        .font(.callout).foregroundStyle(.secondary)
+        details("Documented inputs", item.reads)
+        details("Factory functions", item.controls)
+        details("App reads", item.capability.app_reads)
+        ForEach(
+          [
+            ("Owner preferences", item.capability.owner_preferences),
+            ("Maintenance", item.capability.maintenance),
+            ("Experiments", item.capability.experiments),
+          ], id: \.0
+        ) { title, candidates in
+          if !candidates.isEmpty {
+            DisclosureGroup(title) {
+              ForEach(candidates, id: \.self) { row in
+                VStack(alignment: .leading) {
+                  Text(row.title).bold()
+                  Text(row.detail)
+                }.font(.callout)
+              }
+            }
+          }
+        }
+        Text(item.qualification).font(.caption).foregroundStyle(.secondary)
+      } else {
+        Text("Case catalog unavailable.").foregroundStyle(.secondary)
+      }
+    }.textSelection(.enabled)
+  }
+  @ViewBuilder private func details(_ title: String, _ rows: [String]) -> some View {
+    if !rows.isEmpty {
+      DisclosureGroup(title) {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(rows, id: \.self) { Text($0).font(.callout) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+  }
+  private var activity: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack {
+        Label("Activity", systemImage: "terminal").font(.headline)
+        TextField("Filter activity", text: $logFilter).textFieldStyle(.roundedBorder).frame(
+          maxWidth: 140)
+        Spacer()
+        Button(playback == nil ? "Replay archive" : "Stop replay") {
+          if let playback {
+            playback.cancel()
+            self.playback = nil
+            return
+          }
+          let archive = store.data?.archive ?? []
+          replay.removeAll()
+          if reducedMotion {
+            replay = archive
+            return
+          }
+          playback = Task { @MainActor in
+            for line in archive {
+              if Task.isCancelled { return }
+              replay.append(line)
+              do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            }
+            playback = nil
+          }
+        }.disabled(store.data?.archive.isEmpty != false)
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 3) {
+          if store.events.isEmpty && replay.isEmpty {
+            Text("\(store.data?.archive.count ?? 0) archived entries available for replay.")
+              .foregroundStyle(.secondary)
+          }
+          ForEach(
+            Array((store.events + replay.map { "ARCHIVE  " + $0 }).enumerated()), id: \.offset
+          ) { _, line in
+            if logFilter.isEmpty || line.localizedCaseInsensitiveContains(logFilter) { Text(line) }
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).font(
+          .system(.caption, design: .monospaced)
+        ).textSelection(.enabled)
+      }
+    }.padding(12).background(Color.black.opacity(0.3))
+  }
+  private var agentPanel: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Ask about \(selected)").font(.title2.bold())
+        Spacer()
+        Button("Done") { agent = false }
+      }
+      Picker("Agent", selection: $provider) {
+        Text("Codex").tag("codex")
+        Text("Claude").tag("claude")
+      }.pickerStyle(.segmented)
+      Text("Send your question and selected case context to the chosen agent.").font(.caption)
+        .foregroundStyle(.secondary)
+      TextEditor(text: $question).frame(height: 85).border(.secondary.opacity(0.3))
+      Button("Send question") { store.run(provider, [selected], question: question) }
+        .disabled(store.busy || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      if store.busy { ProgressView().controlSize(.small) }
+      ScrollView {
+        Text(store.agentReply).textSelection(.enabled).frame(
+          maxWidth: .infinity, alignment: .leading)
+      }
+    }.padding().frame(minWidth: 500, minHeight: 410)
+  }
+}

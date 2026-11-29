@@ -1,0 +1,185 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+struct Candidate: Decodable, Hashable {
+  let title: String
+  let detail: String
+  let source: String
+}
+
+struct Module: Decodable, Identifiable {
+  var id: String { code }
+  let code, name, system, qualification: String
+  let reads, controls: [String]
+  let capability: Capability
+
+  struct Capability: Decodable {
+    let app_reads: [String]
+    let owner_preferences, maintenance, experiments: [Candidate]
+  }
+}
+
+struct CaseData: Decodable {
+  let modules: [Module]
+  let wiring: Wiring?
+  let captures: [Capture]
+  let sessions: [Session]
+  let discoveries: [Discovery]
+  let scan_batches: [Batch]
+
+  struct Wiring: Decodable {
+    struct Source: Decodable { let local_url: URL? }
+    let source: Source
+  }
+  struct Capture: Decodable {
+    let module, status: String
+    let response_can_id: String?
+    let identification: Identification?
+    let dtcs: [String]?
+    struct Identification: Decodable { let hardware_part_number: String }
+    var summary: String {
+      ([
+        status.replacingOccurrences(of: "_", with: " "), response_can_id,
+        identification.map { "Part " + $0.hardware_part_number },
+      ]
+      .compactMap { $0 } + (dtcs ?? [])).joined(separator: " · ")
+    }
+  }
+  struct Session: Decodable {
+    struct Section: Decodable {
+      struct Response: Decodable {
+        let source_address, status: String?
+        let dtcs: [String]?
+      }
+      let responses: [Response]?
+    }
+    struct Body: Decodable { let stored, pending, readiness: Section }
+    let name: String
+    let data: Body
+  }
+  struct Discovery: Decodable {
+    struct Body: Decodable {
+      struct Source: Decodable {
+        let source_address: String
+        let signals: [String: String]
+      }
+      let sources: [Source]
+    }
+    let name: String
+    let data: Body
+  }
+  struct Batch: Decodable {
+    struct Body: Decodable {
+      struct Transaction: Decodable {
+        let operation: String?
+        let status: String
+      }
+      let transactions: [Transaction]
+    }
+    let name: String
+    let data: Body
+  }
+  var archive: [String] {
+    var lines: [String] = []
+    for session in sessions {
+      for (label, section) in [
+        ("Stored", session.data.stored), ("Pending", session.data.pending),
+        ("Readiness", session.data.readiness),
+      ] {
+        for row in section.responses ?? [] {
+          let codes = row.dtcs?.joined(separator: " ") ?? ""
+          lines.append(
+            "\(session.name)  ·  \(label)  \(row.source_address ?? "Unknown source")  \(row.status ?? "unknown") \(codes)"
+          )
+        }
+      }
+    }
+    for discovery in discoveries {
+      for row in discovery.data.sources {
+        let signals = row.signals.filter { $0.value == "advertised" }.keys.sorted()
+        lines.append(
+          "\(discovery.name)  ·  \(row.source_address)  ·  advertised: \(signals.isEmpty ? "none reported" : signals.joined(separator: ", "))"
+        )
+      }
+    }
+    for batch in scan_batches {
+      for tx in batch.data.transactions {
+        lines.append("\(batch.name)  ·  \(tx.operation ?? "Unrecognized request")  ·  \(tx.status)")
+      }
+    }
+    for capture in captures {
+      lines.append("\(capture.module)  ·  \(capture.status)  \(capture.response_can_id ?? "")")
+    }
+    return lines
+  }
+}
+
+@MainActor
+final class CaseStore: ObservableObject {
+  @Published var data: CaseData?
+  @Published var events: [String] = []
+  @Published var busy = false
+  @Published var agentReply = ""
+  @Published var loadError: String?
+  private func resourcePath(_ name: String) throws -> String {
+    guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else {
+      throw CocoaError(
+        .fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Missing \(name).txt"])
+    }
+    return try String(contentsOf: url, encoding: .utf8).trimmingCharacters(
+      in: .whitespacesAndNewlines)
+  }
+  func reload() {
+    do {
+      let url = URL(fileURLWithPath: try resourcePath("case-path")).deletingLastPathComponent()
+        .appendingPathComponent("dashboard-data.json")
+      data = try JSONDecoder().decode(CaseData.self, from: Data(contentsOf: url))
+      loadError = nil
+    } catch { loadError = error.localizedDescription }
+  }
+
+  func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
+    guard !busy else { return }
+    do {
+      let python = try resourcePath("python-path")
+      let settings = try resourcePath("case-path")
+      busy = true
+      events.append("Started · \(action)")
+      if question != nil { agentReply = "" }
+      Task {
+        do {
+          let result = try await Task.detached {
+            let process = Process()
+            let pipe = Pipe()
+            let input = Pipe()
+            process.executableURL = URL(fileURLWithPath: python)
+            process.arguments =
+              ["-m", question == nil ? "p2_dice.case_app" : "p2_dice.case_agent", settings, action]
+              + extra
+            process.standardOutput = pipe
+            process.standardError = pipe
+            process.standardInput = input
+            try process.run()
+            if let question {
+              try input.fileHandleForWriting.write(contentsOf: Data(question.utf8))
+            }
+            try input.fileHandleForWriting.close()
+            let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: bytes, as: UTF8.self))
+          }.value
+          let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
+          if question != nil { agentReply = result.1 }
+          events.append(
+            "\(status) · \(action)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
+          if question == nil { reload() }
+        } catch {
+          events.append("\(action) · \(error.localizedDescription)")
+          if question != nil { agentReply = error.localizedDescription }
+        }
+        busy = false
+      }
+    } catch { events.append(error.localizedDescription) }
+  }
+}
