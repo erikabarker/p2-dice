@@ -501,10 +501,10 @@ static PyObject *link_exit(EngineLink *self, PyObject *args) {
 }
 
 static PyObject *link_read(EngineLink *self, PyObject *arg) {
-    if (!link_is_open(self))
-        return NULL;
+    if (!PyLong_Check(arg))
+        return PyErr_Format(PyExc_TypeError, "timeout_ms must be an integer");
     long timeout = PyLong_AsLong(arg);
-    if (PyErr_Occurred())
+    if (PyErr_Occurred() || !link_is_open(self))
         return NULL;
     if (timeout <= 0 || (unsigned long)timeout > UINT32_MAX)
         return PyErr_Format(PyExc_ValueError, "timeout_ms must be a positive 32-bit integer");

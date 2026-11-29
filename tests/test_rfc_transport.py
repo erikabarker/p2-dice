@@ -277,3 +277,13 @@ def test_engine_link_accepts_stored_code_transaction(native: ModuleType) -> None
                 + bytes([(0x69 + sum(body)) % 256])
             )
     assert native.counts() == (1, len(bodies), 0, 1)
+
+
+def test_engine_link_requires_integer_timeout(native: ModuleType) -> None:
+    class Convertible:
+        def __index__(self) -> int:
+            return 50
+
+    with native.test_link("success") as link, pytest.raises(TypeError, match="integer"):
+        link.read(Convertible())
+    assert native.counts() == (1, 0, 0, 1)
