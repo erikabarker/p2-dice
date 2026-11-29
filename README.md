@@ -92,6 +92,8 @@ installation on a particular vehicle.
 
 ### Offline trip efficiency
 
+The [native trip recorder](docs/trip-recorder.md) reads the available speed, fuel rate, RPM, airflow and load signals from a selected OBD source. Validate the available signals while parked before collecting a driving baseline.
+
 Run `uv run p2-dice trip-efficiency trip.csv` with a UTF-8 CSV containing
 `elapsed_s,speed_kph,fuel_rate_lph` (extra columns are allowed). Supply
 numeric elapsed seconds, vehicle speed in km/h and actual fuel rate in
