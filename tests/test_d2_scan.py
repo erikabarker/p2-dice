@@ -188,6 +188,8 @@ def test_final_fragment_dtc_words_can_contain_negative_header_bytes(tmp_path: Pa
         ("(1.000001) can1 00800021#CF7AEE1112345678", "more than one"),
         ("(0.999999999) can0 00800021#CF7AEE1112345678", "chronological"),
         ("(1.000001) can0 00800021#CF7AEE11", "eight data bytes"),
+        ("(1.000001) can0 123#1122_F", "eight data bytes"),
+        ("(1.000001) can0 123#0011223344556677_8", "classic CAN"),
         ("(1.000001) can0 800#12", "identifier"),
         ("(1.000001) can0 20000000#00", "identifier"),
         ("(1.000001) can0 00800021##0CF7AEE1112345678", "classic CAN"),
