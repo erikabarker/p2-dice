@@ -13,7 +13,8 @@ _BYTES = re.compile(rb"Data = " + _DATA)
 
 _CANDUMP = re.compile(
     rb"\(([0-9]{1,12})\.([0-9]{6}(?:[0-9]{3})?)\)[ \t]+(\S+)[ \t]+"
-    rb"([A-Fa-f0-9]{3}|[A-Fa-f0-9]{8})#((?:[A-Fa-f0-9]{2}){0,8})(?:[ \t]+([RT]))?"
+    rb"([A-Fa-f0-9]{3}|[A-Fa-f0-9]{8})#((?:[A-Fa-f0-9]{2}){0,8})"
+    rb"(?:_(?P<raw_dlc>[9A-Fa-f]))?(?:[ \t]+(?P<direction>[RT]))?"
 )
 
 
@@ -35,9 +36,11 @@ def _candump_records(lines: Iterator[bytes]) -> Iterator[tuple[bool, int, bytes]
         if identifier > (0x7FF if len(record[4]) == 3 else 0x1FFFFFFF):
             raise ValueError("Invalid candump CAN identifier")
         payload = bytes.fromhex(record[5].decode("ascii"))
+        if record["raw_dlc"] and len(payload) != 8:
+            raise ValueError("Expected eight data bytes before the raw DLC")
         if identifier in (0x000FFFFE, 0x01000003, 0x00800021) and len(payload) != 8:
             raise ValueError("Expected eight data bytes for a D2 diagnostic frame")
-        if identifier in (0x01000003, 0x00800021) and record[6] == b"T":
+        if identifier in (0x01000003, 0x00800021) and record["direction"] == b"T":
             raise ValueError("Controller response marked as locally transmitted")
         yield identifier == 0x000FFFFE, identifier, payload
 
