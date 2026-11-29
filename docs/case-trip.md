@@ -25,7 +25,9 @@ The existing fixed Mode 01 transport rereads the selected source's support pages
 before sampling. Samples retain only that source's measurements. Each cycle is
 sequential, not simultaneous. All received replies and per-query timing stay in
 the private CSV, not the live stream. The process exclusively creates a unique
-0600 `trip-*.csv` under the case archive. It holds the same nonblocking archive
+0600 `trip-*.csv.partial` under the case archive, then atomically finalizes it to
+`trip-*.csv` only after a clean adapter close. A killed process, power loss or
+outer USB close failure leaves the partial capture marked incomplete with no MPG. It holds the same nonblocking archive
 lock as case refresh, so competing workbench operations fail without opening a
 second device session. Do not run other diagnostic tools concurrently.
 

@@ -43,6 +43,7 @@ def trip_efficiency(
 ) -> dict[str, object]:
     if not math.isfinite(max_gap_s) or max_gap_s <= 0:
         raise ValueError("max gap must be finite and positive")
+    capture_incomplete = path.name.endswith(".csv.partial")
     previous: tuple[float, float | None, float | None] | None = None
     previous_load: float | None = None
     bands: dict[int, _SpeedBand] = {}
@@ -53,10 +54,13 @@ def trip_efficiency(
     gaps = samples = 0
     source = ""
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream, strict=True)
+        lines = (line for line in stream if not capture_incomplete or line.endswith("\n"))
+        reader = csv.DictReader(lines, strict=True)
         names = reader.fieldnames or []
         required = {"elapsed_s", "speed_kph", "fuel_rate_lph"}
-        if len(names) != len(set(names)) or not required.issubset(names):
+        if (names or not capture_incomplete) and (
+            len(names) != len(set(names)) or not required.issubset(names)
+        ):
             raise ValueError("expected unique columns including elapsed_s,speed_kph,fuel_rate_lph")
         for row in reader:
             if None in row or None in row.values():
@@ -138,7 +142,13 @@ def trip_efficiency(
             samples += int(not terminal)
     if not covered and not allow_incomplete:
         raise ValueError("need two speed readings within the maximum gap")
-    complete = bool(covered) and not gaps and not terminal and fuel_covered == covered
+    complete = (
+        bool(covered)
+        and not gaps
+        and not terminal
+        and not capture_incomplete
+        and fuel_covered == covered
+    )
     mpg = distance / fuel * (3.785411784 / 1.609344) if fuel and complete else None
     if not all(math.isfinite(v) for v in (covered, skipped, distance, fuel, mpg or 0)):
         raise ValueError("samples exceed numerical range")
@@ -154,6 +164,6 @@ def trip_efficiency(
         "distance_km": distance,
         "fuel_l": fuel if fuel_covered else None,
         "us_mpg": mpg,
-        "recording_incomplete": terminal or not covered,
+        "recording_incomplete": terminal or capture_incomplete or not covered,
         "speed_bands": [band.report(mph) for mph, band in sorted(bands.items())],
     }

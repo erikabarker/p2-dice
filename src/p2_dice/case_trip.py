@@ -77,13 +77,14 @@ def record_case(settings: Path, source: int, stop: Event, stream: TextIO) -> int
 
             with trip_link() as link:
                 stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-                descriptor, _ = tempfile.mkstemp(
-                    prefix=f"trip-{stamp}-", suffix=".csv", dir=archive
+                descriptor, active = tempfile.mkstemp(
+                    prefix=f"trip-{stamp}-", suffix=".csv.partial", dir=archive
                 )
                 with os.fdopen(descriptor, "w", newline="", encoding="utf-8") as output:
                     record_trip(
                         link, output, source=source, samples=10000, stop=stop.is_set, on_row=emit
                     )
+            Path(active).rename(Path(active).with_suffix(""))
     except KeyboardInterrupt:
         failure("interrupted", "Trip recording interrupted; saved rows retained")
         return 130

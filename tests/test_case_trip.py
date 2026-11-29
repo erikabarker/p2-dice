@@ -3,7 +3,8 @@ import fcntl
 import io
 import json
 import sys
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -54,7 +55,7 @@ def test_stop_during_cycle_saves_all_signals_then_releases_adapter(
     assert "raw_json" not in messages[1]
     assert messages[1]["timestamp_utc"].endswith("+00:00")
     assert messages[1]["elapsed_s"] >= messages[0]["elapsed_s"]
-    path = next((tmp_path / "archive").glob("trip-*.csv"))
+    path = next((tmp_path / "archive").glob("trip-*.csv*"))
     assert path.stat().st_mode & 0o777 == 0o600
     with path.open(newline="") as saved:
         rows = list(csv.DictReader(saved))
@@ -89,7 +90,7 @@ def test_hardware_error_retains_failed_csv_and_refresh_still_succeeds(
     stream = io.StringIO()
     assert record_case(case, 0x12, stop, stream) == 2
     assert json.loads(stream.getvalue().splitlines()[-1])["status"] == "error"
-    path = next((tmp_path / "archive").glob("trip-*.csv"))
+    path = next((tmp_path / "archive").glob("trip-*.csv*"))
     original = path.read_bytes()
     page, status = refresh(case, "refresh")
     assert status == 0
@@ -111,7 +112,7 @@ def test_absent_interface_emits_error_without_an_empty_trip(
     stream = io.StringIO()
     assert record_case(settings(tmp_path), 0x12, Event(), stream) == 2
     assert json.loads(stream.getvalue())["status"] == "error"
-    assert not list((tmp_path / "archive").glob("trip-*.csv"))
+    assert not list((tmp_path / "archive").glob("trip-*.csv*"))
 
 
 def test_case_operations_fail_fast_on_shared_archive_lock(tmp_path: Path) -> None:
@@ -125,7 +126,7 @@ def test_case_operations_fail_fast_on_shared_archive_lock(tmp_path: Path) -> Non
         assert "Another case operation" in json.loads(stream.getvalue())["message"]
         with pytest.raises(BlockingIOError):
             refresh(case, "discover")
-    assert not list(archive.glob("trip-*.csv"))
+    assert not list(archive.glob("trip-*.csv*"))
 
 
 @pytest.mark.parametrize("command", ["STOP\n", ""])
@@ -214,3 +215,67 @@ def test_real_interrupt_is_not_a_successful_stop(
         "interrupted",
     ]
     assert link.writes[-4:] == _RELEASE
+
+
+@pytest.mark.parametrize("tail", ["", "3,10,"])
+def test_abandoned_partial_preserves_distance_without_claiming_mpg(
+    tmp_path: Path, tail: str
+) -> None:
+    case = settings(tmp_path)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    path = archive / "trip-crashed.csv.partial"
+    original = "elapsed_s,speed_kph,fuel_rate_lph\n0,36,2\n1,36,2\n2,36,2\n" + tail
+    path.write_text(original)
+    page, status = refresh(case, "refresh")
+    assert status == 0
+    summary = embedded(page)["trips"][0]["summary"]
+    assert summary["samples"] == 3
+    assert summary["covered_s"] == 2
+    assert summary["distance_km"] == pytest.approx(0.02)
+    assert summary["us_mpg"] is None
+    assert summary["recording_incomplete"] is True
+    assert path.read_text() == original
+
+
+def test_outer_usb_close_failure_leaves_capture_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop = Event()
+    link = snapshot_script(support() + sample())
+
+    class Stream(io.StringIO):
+        def write(self, value: str) -> int:
+            if json.loads(value)["status"] == "ok":
+                stop.set()
+            return super().write(value)
+
+    @contextmanager
+    def failing_close() -> Iterator[ScriptedLink]:
+        yield link
+        raise OSError("USB close failed")
+
+    monkeypatch.setitem(sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=failing_close))
+    case = settings(tmp_path)
+    stream = Stream()
+    assert record_case(case, 0x12, stop, stream) == 2
+    assert json.loads(stream.getvalue().splitlines()[-1])["status"] == "error"
+    archive = tmp_path / "archive"
+    assert len(list(archive.glob("trip-*.csv.partial"))) == 1
+    assert not list(archive.glob("trip-*.csv"))
+    page, _ = refresh(case, "refresh")
+    assert embedded(page)["trips"][0]["summary"]["recording_incomplete"] is True
+    assert link.writes[-4:] == _RELEASE
+
+
+def test_empty_abandoned_partial_does_not_block_case_refresh(tmp_path: Path) -> None:
+    case = settings(tmp_path)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (archive / "trip-before-header.csv.partial").touch()
+    page, status = refresh(case, "refresh")
+    assert status == 0
+    summary = embedded(page)["trips"][0]["summary"]
+    assert summary["samples"] == 0
+    assert summary["us_mpg"] is None
+    assert summary["recording_incomplete"] is True
