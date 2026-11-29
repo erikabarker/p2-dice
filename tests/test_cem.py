@@ -36,6 +36,7 @@ def test_imports_part_number_from_correlated_trace_and_hashes_the_original_bytes
         [START, MIDDLE, END],
         [REQUEST, END],
         [REQUEST, START, END],
+        [REQUEST, START.replace("f0 00", "f0 12"), MIDDLE, END],
         [REQUEST, START, MIDDLE],
         [REQUEST, START, REQUEST, MIDDLE, END],
         [REQUEST, START, MIDDLE, END, END],
@@ -50,7 +51,7 @@ def test_imports_part_number_from_correlated_trace_and_hashes_the_original_bytes
 def test_rejects_unmatched_incomplete_or_ambiguous_trace(tmp_path: Path, lines: list[str]) -> None:
     path = tmp_path / "input"
     path.write_text("\n".join(lines))
-    with pytest.raises(ValueError, match="Invalid|Unexpected|Incomplete|Expected"):
+    with pytest.raises(ValueError, match=r"Invalid|Unexpected|Incomplete|Expected"):
         import_cem_identification(path)
 
 
