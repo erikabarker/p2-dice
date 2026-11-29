@@ -580,15 +580,18 @@ final class CaseStore: ObservableObject {
             events.append(
               "\(status) · \(label)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
           }
-          if question == nil { reload() }
+          if question == nil && !clear { reload() }
         } catch {
           if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
           events.append("\(action) · \(error.localizedDescription)")
           if question != nil { agentReply = error.localizedDescription }
           if clear { emissionsClearError = error.localizedDescription }
         }
-        if clear { clearingEmissions = false }
         busy = false
+        if clear {
+          clearingEmissions = false
+          if lastEmissionsClear?.before != nil { run("native-refresh") }
+        }
       }
     } catch {
       if clear { emissionsClearError = error.localizedDescription }
