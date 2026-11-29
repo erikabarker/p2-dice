@@ -68,25 +68,22 @@ struct ComponentInspector: View {
       Text("MY04 V70, XC70, V70R and XC90 share this manual. Equipment varies.").font(.caption)
         .foregroundStyle(.secondary)
       if let dossier {
-        Text(dossier.condition).font(.subheadline)
+        Text("Condition: " + dossier.condition).font(.subheadline.bold())
+        if dossier.operations.isEmpty {
+          Text("No verified Mac read for this component").font(.callout).foregroundStyle(.secondary)
+        } else {
+          section("App operations", dossier.operations)
+        }
+        section("Case observations", dossier.observations)
+        section("Owner checks", dossier.checks)
         section("Factory systems", dossier.systems)
         section("Referenced controllers", dossier.controllers)
         section("Documented functions", dossier.functions)
-        section("Readings", dossier.readings)
-        section("App operations", dossier.operations)
-        section("Case observations", dossier.observations)
-        section("Owner checks", dossier.checks)
+        section("Factory-documented readings", dossier.readings)
       } else {
         Text("No case dossier loaded.").font(.caption).foregroundStyle(.secondary)
       }
       Button("Record finding…") { entry = true }.disabled(busy)
-      if !recordedNumber.isEmpty {
-        Text("Recorded part reference").font(.caption.bold())
-        Text(recordedNumber).font(.system(.body, design: .monospaced))
-      }
-      if !recordedNumber.isEmpty || !part.description.isEmpty {
-        CatalogSearch(description: recordedNumber.isEmpty ? part.description : recordedNumber)
-      }
       DisclosureGroup("Factory drawing references") {
         ForEach((wiring.page_catalog ?? []).filter { part.pages.contains($0.page) }) { ref in
           Divider()
@@ -97,6 +94,15 @@ struct ComponentInspector: View {
           } else {
             Text("PDF page \(ref.page)").font(.caption)
           }
+        }
+      }
+      if !recordedNumber.isEmpty {
+        Text("Recorded part reference").font(.caption.bold())
+        Text(recordedNumber).font(.system(.body, design: .monospaced))
+        CatalogSearch(description: recordedNumber)
+      } else if !part.description.isEmpty {
+        DisclosureGroup("Replacement lookup") {
+          CatalogSearch(description: part.description)
         }
       }
     }.textSelection(.enabled)
