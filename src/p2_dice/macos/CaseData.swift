@@ -301,6 +301,10 @@ final class CaseStore: ObservableObject {
   @Published var armed = UserDefaults.standard.bool(forKey: "NextDiCEReadArmed")
   private var monitor: Task<Void, Never>?
   private var edge = AdapterEdge()
+  private var attachment = VehicleAttachment()
+  private var connectionGeneration = 0
+  private var readAfterRecognition = false
+  @Published var recognizedVehicle: VehicleRecognition?
 
   func startMonitor() {
     guard monitor == nil else { return }
@@ -309,9 +313,16 @@ final class CaseStore: ObservableObject {
         let count = diceCount()
         if count != adapters {
           adapters = count
+          connectionGeneration += 1
+          recognizedVehicle = nil
           sessionStatus = ""
         }
-        if edge.update(count: count, armed: armed, busy: busy) { beginSession() }
+        let emissionsArmed = edge.update(count: count, armed: armed, busy: busy)
+        if attachment.update(count: count, busy: busy) {
+          readAfterRecognition = emissionsArmed
+          sessionStatus = "Checking vehicle…"
+          run("recognize-vehicle")
+        }
         do { try await Task.sleep(for: .seconds(2)) } catch { return }
       }
     }
@@ -333,7 +344,7 @@ final class CaseStore: ObservableObject {
     switch adapters {
     case nil: return "USB presence unavailable"
     case 0: return "DiCE disconnected"
-    case 1: return sessionStatus.isEmpty ? "DiCE attached · ECU unverified" : sessionStatus
+    case 1: return recognizedVehicle?.label ?? (sessionStatus.isEmpty ? "DiCE attached · ECU unverified" : sessionStatus)
     default: return "Multiple DiCE adapters · select one by disconnecting the others"
     }
   }
@@ -520,10 +531,14 @@ final class CaseStore: ObservableObject {
       let python = try resourcePath("python-path")
       let settings = try resourcePath("case-path")
       let arguments: [String]
+      let recognition = action == "recognize-vehicle"
+      let generation = connectionGeneration
       let collectOnly = action == "parked-collect"
       let controllerRead = action == "parked-controller-read" || collectOnly
       let label = collectOnly ? "Collect parked results" : (controllerRead ? parkedReadLabel : action)
-      if controllerRead {
+      if recognition {
+        arguments = ["-B", "-m", "p2_dice.vehicle_presence", settings]
+      } else if controllerRead {
         guard let parkedBridge else { throw CocoaError(.fileNoSuchFile) }
         let readFlag = supportsParkedBaseline ? "--parked-baseline" : "--parked-engine-off"
         arguments = ["-B", "-E", "-s", parkedBridge.path, settings, collectOnly ? "--collect-only" : readFlag]
@@ -533,7 +548,7 @@ final class CaseStore: ObservableObject {
       }
       busy = true
       if clear { clearingEmissions = true }
-      events.append("Started · \(label)")
+      if !recognition { events.append("Started · \(label)") }
       if question != nil {
         agentReply = ""
         replyContext = ([action.capitalized] + extra).joined(separator: " · ")
@@ -558,6 +573,17 @@ final class CaseStore: ObservableObject {
             process.waitUntilExit()
             return (process.terminationStatus, String(decoding: bytes, as: UTF8.self))
           }.value
+          if recognition {
+            busy = false
+            let continueEmissions = readAfterRecognition
+            readAfterRecognition = false
+            guard generation == connectionGeneration, adapters == 1 else { return }
+            let observed = VehicleRecognition(rawValue: result.1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? .unavailable
+            recognizedVehicle = observed
+            sessionStatus = ""
+            if continueEmissions && armed && observed != .differentVehicle { beginSession() }
+            return
+          }
           if action == "native-session" {
             sessionStatus =
               result.0 == 0
@@ -582,6 +608,12 @@ final class CaseStore: ObservableObject {
           }
           if question == nil && !clear { reload() }
         } catch {
+          if recognition {
+            if generation == connectionGeneration { recognizedVehicle = .unavailable }
+            readAfterRecognition = false
+            busy = false
+            return
+          }
           if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
           events.append("\(action) · \(error.localizedDescription)")
           if question != nil { agentReply = error.localizedDescription }

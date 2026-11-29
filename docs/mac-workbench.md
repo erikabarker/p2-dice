@@ -93,6 +93,10 @@ Use **Add symptom** in Activity to save what happened before choosing a cause. I
 
 The next hardware acceptance check is a named, read-only response from a non-emissions controller on the target car with its raw evidence retained, followed by a repeatable readback. Until then, factory references describe applicable equipment and the saved standard OBD addresses retain their anonymous scope.
 
+## Vehicle recognition
+
+With one DiCE already attached at launch or newly connected, the app makes one short read-only check. On ISO 9141-2 it requests the 17-character VIN from a responding ECU. A private case can point `vehicle_identity` to a relative JSON file containing a `vin` field. Workbench compares the five ordered VIN fragments and North American check digit locally and displays the match status. Recognition does not save, print or send a VIN to a service. A 2004 ECU may omit the VIN service. A valid emissions reply can confirm an awake vehicle while its identity remains unknown. With no ECU answer the status describes only the USB connection. A busy diagnostic session or bridge handoff never queues a second attempt. [SAE J1979, April 2002, service 09](https://www.pgmfi.org/files/sae_obdii_j1979_200204.pdf) · [VIN check digit](https://www.govinfo.gov/content/pkg/CFR-2024-title49-vol6/xhtml/CFR-2024-title49-vol6-part565.html).
+
 ## Read once on the next DiCE connection
 
 With the Mac awake and the app open, select **Read emissions on connection** while DiCE is disconnected. On a parked XC70, connect DiCE to the diagnostic socket, turn the key to position II with the engine off, and attach USB to the Mac last. A transition from zero to exactly one matching USB device consumes the setting and starts one emissions snapshot. USB presence alone confirms the adapter. The app saves replies by reporting address, or records why the attempt was incomplete. **Read emissions now** retries after correcting a connection or late ignition. Signal-support discovery remains available separately. The latest parked attempt, its time and its scope are visible in Activity.

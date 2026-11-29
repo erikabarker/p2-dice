@@ -444,7 +444,7 @@ static PyObject *rfc_version_reply(PyObject *self, PyObject *args) {
     return reply;
 }
 
-typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS, TRIP_READ } EngineOperation;
+typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS, TRIP_READ, IDENTITY_READ } EngineOperation;
 
 typedef struct {
     PyObject_HEAD
@@ -532,6 +532,9 @@ static bool obd_request(EngineLink *link, const UInt8 *body, Py_ssize_t length) 
         return false;
     unsigned tag = body[4] | (unsigned)body[5] << 8;
     UInt8 service = body[9];
+    if (link->operation == IDENTITY_READ)
+        return length == 11 && ((tag == 0 && service == 9 && body[10] == 2) ||
+                                (tag == 1 && service == 1 && body[10] == 0));
     if (link->operation == STORED_READ)
         return length == 10 && service == 3 && tag == 0;
     if (link->operation == CLEAR_EMISSIONS)
@@ -613,6 +616,7 @@ static PyObject *link_write(EngineLink *self, PyObject *frame) {
         return NULL;
     if (!engine_request(self, (const UInt8 *)data, size))
         return PyErr_Format(PyExc_ValueError, "Unexpected frame for %s",
+                            self->operation == IDENTITY_READ ? "vehicle recognition" :
                             self->operation == STORED_READ ? "stored-code read" :
                             self->operation == PRECLEAR_READ ? "pre-clear capture" :
                             self->operation == TRIP_READ ? "trip recording" : "emissions clear");
@@ -685,6 +689,10 @@ static PyObject *preclear_link(PyObject *self, PyObject *args) {
     return open_engine_link(PRECLEAR_READ);
 }
 
+static PyObject *identity_link(PyObject *self, PyObject *args) {
+    return open_engine_link(IDENTITY_READ);
+}
+
 static PyObject *trip_link(PyObject *self, PyObject *args) {
     return open_engine_link(TRIP_READ);
 }
@@ -694,6 +702,7 @@ static PyObject *clear_emissions_link(PyObject *self, PyObject *args) {
 }
 
 static PyMethodDef methods[] = {
+    {"identity_link", identity_link, METH_NOARGS, "Claim DiCE for a VIN and supported-PID read."},
     {"trip_link", trip_link, METH_NOARGS, "Claim a DiCE interface for fixed Mode 01 trip readings."},
     {"preclear_link", preclear_link, METH_NOARGS, "Claim a DiCE interface for pre-clear readings."},
     {"clear_emissions_link", clear_emissions_link, METH_NOARGS, "Claim a DiCE interface for one emissions clear."},
