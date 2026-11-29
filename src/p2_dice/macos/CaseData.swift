@@ -453,6 +453,12 @@ final class CaseStore: ObservableObject {
     Bundle.main.url(forResource: "parked_bridge", withExtension: "py", subdirectory: "parked-bridge")
   }
 
+  var supportsParkedBaseline: Bool {
+    Bundle.main.url(forResource: "parked-baseline-v1", withExtension: nil, subdirectory: "parked-bridge") != nil
+  }
+
+  var parkedReadLabel: String { supportsParkedBaseline ? "Parked baseline" : "CEM ID & ECM faults" }
+
   private struct BridgeOutcome: Decodable { let status, summary: String }
 
   func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
@@ -461,11 +467,14 @@ final class CaseStore: ObservableObject {
       let python = try resourcePath("python-path")
       let settings = try resourcePath("case-path")
       let arguments: [String]
-      let controllerRead = action == "parked-controller-read"
-      let label = controllerRead ? "CEM ID & ECM faults" : action
+      let collectOnly = action == "parked-collect"
+      let controllerRead = action == "parked-controller-read" || collectOnly
+      let label = collectOnly ? "Collect parked results" : (controllerRead ? parkedReadLabel : action)
       if controllerRead {
         guard let parkedBridge else { throw CocoaError(.fileNoSuchFile) }
-        arguments = ["-B", "-E", "-s", parkedBridge.path, settings, "--parked-engine-off"]
+        let readFlag = supportsParkedBaseline ? "--parked-baseline" : "--parked-engine-off"
+        arguments = ["-B", "-E", "-s", parkedBridge.path, settings, collectOnly ? "--collect-only" : readFlag]
+        if supportsParkedBaseline && !collectOnly && armed { setArmed(false) }
       } else {
         arguments = ["-m", question == nil ? "p2_dice.case_app" : "p2_dice.case_agent", settings, action] + extra
       }

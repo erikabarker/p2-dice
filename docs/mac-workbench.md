@@ -37,6 +37,13 @@ The installer includes the owner-selected `parked_bridge.py` and
 one parked attempt after confirmation. The Activity panel shows the outcome
 and Scan results shows any module replies the importer could verify.
 
+A bridge that also supports the Mac handoff supplies an owned plain file named
+`parked-baseline-v1` containing `1` and a newline. That installation offers
+**Read parked baseline…**. After the controller requests, the bridge returns
+DiCE to the Mac for an emissions snapshot and supported-signal check.
+**Collect previous results** uses the bridge’s recovery command without
+starting another read.
+
 Installation compiles a local SwiftUI/AppKit executable, prepares the case and signs the bundle for local use. The app uses the Python environment and case file selected at build time. Keep both at their original paths or rebuild the app for their new locations. The native **Trips** view displays observed distance, signal coverage, trip MPG where measured and full-to-full receipt intervals. The adjacent `dashboard-data.json` feeds the native window. The standalone `electrical-workbench.html` also includes trip and fuel-receipt analysis.
 
 The vehicle illustration was generated for this project. The pin locations use the local factory manual, TP 3971202, PDF pages 215 and 217–220. Each pin links to its own source page when the case contains the indexed manual.

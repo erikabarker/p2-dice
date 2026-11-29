@@ -170,6 +170,16 @@ def install(settings: Path, app: Path, parked_bridge: Path | None = None) -> Non
                         f"Select your installed parked bridge directory, missing owned file {name}"
                     )
                 shutil.copyfile(source, target_dir / name)
+            marker = parked_bridge / "parked-baseline-v1"
+            if marker.exists() or marker.is_symlink():
+                if (
+                    marker.is_symlink()
+                    or not marker.is_file()
+                    or marker.stat().st_uid != os.getuid()
+                    or marker.read_bytes() != b"1\n"
+                ):
+                    raise ValueError("Invalid parked baseline capability marker")
+                shutil.copyfile(marker, target_dir / marker.name)
         swift = sorted(
             str(f) for f in package.joinpath("macos").iterdir() if f.name.endswith(".swift")
         )

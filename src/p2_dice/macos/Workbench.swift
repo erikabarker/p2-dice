@@ -270,13 +270,20 @@ struct Workbench: View {
         Spacer()
         if store.busy { ProgressView().controlSize(.small) }
         if store.parkedBridge != nil {
-          Button("Read CEM ID & ECM faults…") { controllerRead = true }
-            .alert("Read CEM identity and engine faults?", isPresented: $controllerRead) {
-              Button("Cancel", role: .cancel) {}
-              Button("Read once") { store.run("parked-controller-read") }
-            } message: {
+          Button(store.supportsParkedBaseline ? "Read parked baseline…" : "Read CEM ID & ECM faults…") {
+            controllerRead = true
+          }
+          .alert(store.supportsParkedBaseline ? "Read a parked baseline?" : "Read CEM identity and engine faults?", isPresented: $controllerRead) {
+            Button("Cancel", role: .cancel) {}
+            Button("Read once") { store.run("parked-controller-read") }
+            Button("Collect previous results") { store.run("parked-collect") }
+          } message: {
+            if store.supportsParkedBaseline {
+              Text("Park with the key at II and the engine off. Windows reads the central electronics ID and Volvo engine faults, then returns DiCE to the Mac to read emissions codes, readiness, available freeze-frame data and supported signals.")
+            } else {
               Text("Park the car, turn the key to II and leave the engine off. The prepared Windows DiCE reads the central electronics ID and Volvo engine fault codes.")
             }
+          }
         }
         Button("Parked signal check…") { probe = true }
       }.disabled(store.busy).padding(10)
