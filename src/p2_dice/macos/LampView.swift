@@ -37,6 +37,8 @@ struct LampList: View {
 struct LampInspector: View {
   let lamp: CaseData.Lamp
   let manual: URL?
+  let busy: Bool
+  let record: (String) -> Void
   let open: (SheetPage) -> Void
 
   var body: some View {
@@ -52,6 +54,11 @@ struct LampInspector: View {
       } else {
         ForEach(Array(lamp.evidence.enumerated()), id: \.offset) { _, record in Text(record) }
       }
+      Menu("Record visual observation") {
+        Button("Seen on") { record("lit") }
+        Button("Seen out") { record("out") }
+        Button("Intermittent") { record("intermittent") }
+      }.disabled(busy).help("Save what you observed on this lamp to the private case.")
       Divider()
       Text("Bulb monitoring").font(.headline)
       Text(lamp.monitoring)

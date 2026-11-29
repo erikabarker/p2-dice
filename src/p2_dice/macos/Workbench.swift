@@ -140,7 +140,10 @@ struct Workbench: View {
           Group {
             if mode == "Lighting" {
               if let lamp = activeLamp {
-                LampInspector(lamp: lamp, manual: store.data?.wiring?.source.factoryManual) {
+                LampInspector(
+                  lamp: lamp, manual: store.data?.wiring?.source.factoryManual, busy: store.busy,
+                  record: { store.run("native-lamp", [lamp.code, $0]) }
+                ) {
                   sheet = $0
                 }
               }
@@ -314,11 +317,15 @@ struct Workbench: View {
         Text("Codex").tag("codex")
         Text("Claude").tag("claude")
       }.pickerStyle(.segmented)
-      Text("Send your question and selected case context to the chosen agent.").font(.caption)
+      Text(
+        "Sending shares your question and selected case context with the external provider and uses your signed-in plan."
+      ).font(.caption)
         .foregroundStyle(.secondary)
       TextEditor(text: $question).frame(height: 85).border(.secondary.opacity(0.3))
-      Button("Send question") { store.run(provider, [selected], question: question) }
-        .disabled(store.busy || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Button(provider == "codex" ? "Send to Codex" : "Send to Claude") {
+        store.run(provider, [selected], question: question)
+      }
+      .disabled(store.busy || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       if store.busy { ProgressView().controlSize(.small) }
       if !store.agentReply.isEmpty { Text(store.replyContext).font(.caption.bold()) }
       ScrollView {
