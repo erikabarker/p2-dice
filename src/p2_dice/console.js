@@ -148,6 +148,11 @@ function renderNetwork() {
 		}
 	}
 	el("foot").textContent = "Volvo TP 3971202 · V70/XC70 communication sheets, PDF pages 47 and 96. Equipment varies by vehicle. Select a controller for its functions and sources.";
+	if (wiring?.source?.sha256 === "71f682c85282e8e802e6f16638134b90b791503978912261d61daf853ecf8b12") {
+		const pages = add(panel, "div", null, "pages");
+		const manual = wiring.source.local_url ?? wiring.source.url;
+		for (const page of [47, 96]) link(pages, "Network drawing · " + page, manual.split("#")[0] + "#page=" + page);
+	}
 }
 function renderTrips() {
 	const panel = el("network");
@@ -157,11 +162,11 @@ function renderTrips() {
 	if (data.trips.length) {
 		const format = (value, digits) =>
 			Number.isFinite(value) ? value.toFixed(digits) : "Unavailable";
-		table(tripSection, ["Log", "Recorded mi", "Observed fuel (L)", "Fuel coverage¹", "US MPG", "Stopped min", "Skipped s"],
+		table(tripSection, ["Log", "Recorded mi", "Observed fuel (L)", "Fuel coverage¹", "US MPG", "Stopped min", "Fuel while stopped (L)", "Skipped s"],
 			data.trips.map(({name, summary: s}) => [
 				name, format(s.distance_km == null ? null : s.distance_km / 1.609344, 2),
 				format(s.fuel_l, 3), format(100 * s.fuel_covered_s / (s.covered_s + s.skipped_s), 0) + "%", format(s.us_mpg, 1),
-				format(s.idle_s == null ? null : s.idle_s / 60, 1), format(s.skipped_s, 1),
+				format(s.idle_s == null ? null : s.idle_s / 60, 1), format(s.idle_fuel_l, 3), format(s.skipped_s, 1),
 			]));
 		add(tripSection, "p", "¹ Share of logged time with paired speed and fuel data. Incomplete recordings have no trip MPG.", "sub");
 	} else add(tripSection, "p", "No driving logs in this archive. Add a telemetry CSV with --trip.");
