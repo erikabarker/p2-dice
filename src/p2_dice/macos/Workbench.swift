@@ -41,8 +41,16 @@ struct Workbench: View {
   }
   @ViewState private var partID: String?
   @ViewState private var partFilter = ""
+  @ViewState private var componentSystem = ""
+  private var componentSystems: [String] {
+    Set(store.data?.component_cases?.values.flatMap(\.systems) ?? []).sorted()
+  }
   private var parts: [CaseData.Wiring.Component] {
-    (store.data?.wiring?.components ?? []).filter { $0.matches(partFilter) }
+    (store.data?.wiring?.components ?? []).filter {
+      $0.matches(partFilter)
+        && (componentSystem.isEmpty
+          || store.data?.component_cases?[$0.id]?.systems.contains(componentSystem) == true)
+    }
   }
   private var activePart: CaseData.Wiring.Component? {
     parts.first { $0.id == partID } ?? parts.first
@@ -71,7 +79,9 @@ struct Workbench: View {
 
   private var viewPicker: some View {
     Picker("View", selection: $mode) {
-      ForEach(["Vehicle plan", "Catalog", "Trips", "Lighting", "Components", "Parts"], id: \.self) { Text($0) }
+      ForEach(["Vehicle plan", "Catalog", "Trips", "Lighting", "Components", "Parts"], id: \.self) {
+        Text($0)
+      }
     }.labelsHidden()
   }
 
@@ -122,7 +132,10 @@ struct Workbench: View {
               shoppingCode = $0
             }
           } else if mode == "Components" {
-            ComponentList(parts: parts, selected: activePart?.id, query: $partFilter) {
+            ComponentList(
+              parts: parts, selected: activePart?.id, systems: componentSystems,
+              system: $componentSystem, query: $partFilter
+            ) {
               partID = $0
             }
           } else if mode == "Lighting" {
@@ -173,7 +186,13 @@ struct Workbench: View {
               }
             } else if mode == "Components" {
               if let part = activePart, let wiring = store.data?.wiring {
-                ComponentInspector(part: part, wiring: wiring) { sheet = $0 }
+                ComponentInspector(
+                  part: part, wiring: wiring, dossier: store.data?.component_cases?[part.id],
+                  busy: store.busy,
+                  record: { kind, note in
+                    store.run("native-component", [part.id, kind, note])
+                  }
+                ) { sheet = $0 }.id(part.id)
               }
             } else if mode == "Lighting" {
               if let lamp = activeLamp {
@@ -350,10 +369,20 @@ struct Workbench: View {
       }
     }.padding(12).background(Color.black.opacity(0.3))
   }
+  private var agentTarget: String {
+    if mode == "Components" { return activePart.map { "COMPONENT:" + $0.id } ?? "OVERVIEW" }
+    return selected
+  }
+  private var agentTitle: String {
+    if mode == "Components", let part = activePart {
+      return [part.id, part.description].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    return agentTarget
+  }
   private var agentPanel: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("Ask about \(selected)").font(.title2.bold())
+        Text("Ask about \(agentTitle)").font(.title2.bold())
         Spacer()
         Button("Done") { agent = false }
       }
@@ -367,7 +396,7 @@ struct Workbench: View {
         .foregroundStyle(.secondary)
       TextEditor(text: $question).frame(height: 85).border(.secondary.opacity(0.3))
       Button(provider == "codex" ? "Send to Codex" : "Send to Claude") {
-        store.run(provider, [selected], question: question)
+        store.run(provider, [agentTarget], question: question)
       }
       .disabled(store.busy || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       if store.busy { ProgressView().controlSize(.small) }
