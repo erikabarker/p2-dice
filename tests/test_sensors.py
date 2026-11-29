@@ -86,12 +86,21 @@ def test_offline_empty_attempt_keeps_original_trip_measurement(tmp_path: Path) -
         writer = csv.DictWriter(out, fieldnames=sample)
         writer.writeheader()
         writer.writerow(sample)
+        writer.writerow({**sample, "elapsed_s": "NaN"})
+        out.write('partial,2020-01-02T00:00:00Z,3,0x12,1000,"{')
     attempt, old = recent_sensor_evidence(tmp_path, [trip])
     assert attempt["status"] == "partial"
     assert attempt["readings"] == []
     assert old.get("source_file") == trip.name
     assert old["readings"][0].get("value") == 812
     assert old["readings"][0].get("time") == "2020-01-01T00:00:59.500000+00:00"
+
+    (tmp_path / "sensors-20191230.json").write_text(
+        json.dumps(
+            {"status": "complete", "time": "2019-12-30T00:00:00Z", "readings": [{"value": 1}]}
+        )
+    )
+    assert recent_sensor_evidence(tmp_path, [trip]) == [attempt, old]
 
 
 def test_native_case_action_archives_individual_replies(tmp_path: Path, monkeypatch) -> None:

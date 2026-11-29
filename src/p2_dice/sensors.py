@@ -155,52 +155,41 @@ def capture_sensors(archive: Path, scratch: Path) -> int:
     return int(report["status"] != "complete")
 
 
-def recent_sensor_evidence(archive: Path, trips: list[Path]) -> list[SensorReport]:
-    """Keep the most recent attempt and a genuine last measurement available offline."""
-    recent: list[SensorReport] = []
-    for path in sorted(archive.glob("sensors-*.json"), reverse=True):
-        report: SensorReport = json.loads(path.read_bytes())
-        measured = any("value" in row for row in report["readings"])
-        if not recent or measured:
-            report["source_file"] = path.name
-            recent.append(report)
-        if measured:
-            return recent
-    latest_trip: tuple[datetime, SensorReport] | None = None
-    for path in trips:
-        sample = None
-        with path.open(newline="") as stream:
-            for row in csv.DictReader(stream):
-                if (
-                    row.get("status") in {"ok", "partial"}
-                    and row.get("source_address")
-                    and row.get("timestamp_utc")
-                    and row.get("elapsed_s")
-                    and row.get("raw_json")
-                    and any(row.get(name) for _, name, _, _, _ in _CHANNELS)
-                ):
-                    sample = row
-        if not sample:
-            continue
+def _trip_sample(sample: dict[str, str], path: Path) -> SensorReport | None:
+    if sample.get("status") not in {"ok", "partial"} or not sample.get("source_address"):
+        return None
+    try:
         captured = datetime.fromisoformat(sample["timestamp_utc"])
-        if captured.tzinfo is None or (latest_trip and captured <= latest_trip[0]):
-            continue
+        elapsed = float(sample["elapsed_s"])
         raw = json.loads(sample["raw_json"])
-        values: list[Reading] = []
-        for pid, name, _, _, _ in _CHANNELS:
-            key = f"{pid:02X}"
-            detail = raw.get(key, {})
-            if (
-                detail.get("status") != "replied"
-                or not isinstance(detail.get("elapsed_s"), (int, float))
-                or not sample.get(name)
-            ):
-                continue
+    except (KeyError, ValueError, TypeError):
+        return None
+    if captured.tzinfo is None or not math.isfinite(elapsed) or not isinstance(raw, dict):
+        return None
+    values: list[Reading] = []
+    for pid, name, _, _, _ in _CHANNELS:
+        key = f"{pid:02X}"
+        detail = raw.get(key)
+        if (
+            not isinstance(detail, dict)
+            or detail.get("status") != "replied"
+            or not sample.get(name)
+        ):
+            continue
+        frames = detail.get("raw_frames")
+        if (
+            not isinstance(frames, list)
+            or not frames
+            or not all(isinstance(f, str) for f in frames)
+        ):
+            continue
+        try:
             value = float(sample[name])
-            if not math.isfinite(value):
-                continue
+            time = captured - timedelta(seconds=elapsed - float(detail["elapsed_s"]))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value):
             label, unit = _LABELS[name]
-            time = captured - timedelta(seconds=float(sample["elapsed_s"]) - detail["elapsed_s"])
             values.append(
                 {
                     "source": sample["source_address"],
@@ -210,19 +199,40 @@ def recent_sensor_evidence(archive: Path, trips: list[Path]) -> list[SensorRepor
                     "status": "replied",
                     "value": value,
                     "time": time.isoformat(),
-                    "raw": detail.get("raw_frames", []),
+                    "raw": frames,
                 }
             )
-        if values:
-            latest_trip = (
-                captured,
-                {
-                    "time": captured.isoformat(),
-                    "status": "trip_sample",
-                    "readings": values,
-                    "source_file": path.name,
-                },
-            )
-    if latest_trip:
-        recent.append(latest_trip[1])
+    if not values:
+        return None
+    return {
+        "time": captured.isoformat(),
+        "status": "trip_sample",
+        "readings": values,
+        "source_file": path.name,
+    }
+
+
+def recent_sensor_evidence(archive: Path, trips: list[Path]) -> list[SensorReport]:
+    """Keep the most recent parked attempt and latest measured sample available offline."""
+    recent: list[SensorReport] = []
+    measured: SensorReport | None = None
+    for path in sorted(archive.glob("sensors-*.json"), reverse=True):
+        report: SensorReport = json.loads(path.read_bytes())
+        report["source_file"] = path.name
+        if not recent:
+            recent.append(report)
+        if any("value" in row for row in report["readings"]):
+            measured = report
+            break
+    latest = datetime.fromisoformat(measured["time"]) if measured else None
+    for path in trips:
+        with path.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                sample = _trip_sample(row, path)
+                if sample:
+                    captured = datetime.fromisoformat(sample["time"])
+                    if latest is None or captured > latest:
+                        latest, measured = captured, sample
+    if measured and (not recent or measured is not recent[0]):
+        recent.append(measured)
     return recent
