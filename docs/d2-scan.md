@@ -1,0 +1,15 @@
+# Importing a mixed D2 scan
+
+`p2_dice.d2_scan.import_d2_scan(path)` reads one chronological, single-bus CAN trace of up to 64 KiB in any one of the [supported text formats](ecm-dtc-traces.md). It returns a JSON-serializable report. The SHA-256 identifies the exact input bytes. Vehicle identity, time, equipment and capture conditions come from the operator's records.
+
+Each transmission to the extended diagnostic request identifier starts a transaction. The report keeps request order and counts CAN records from one, regardless of the number of text lines in the recording. A [CEM hardware identification read](cem-identification.md) or [ME7 DTC read](ecm-dtc-traces.md) contributes a module result only when its directed request and complete response pass the same decoder as the single-transaction importer. Reads addressed to different controllers may interleave.
+
+| Transaction status | Meaning |
+| --- | --- |
+| `replied` | The recorded request and response passed the operation's decoder. The nested result contains the identity or DTCs. |
+| `unanswered` | The trace contains a supported request with no matching response opener. |
+| `unsupported` | The tester sent a diagnostic request outside the supported operations. |
+| `invalid_reply` | A candidate response was incomplete, negative or failed decoding. The diagnostic error is retained. |
+| `ambiguous` | A reply could belong to an earlier unresolved request to the same module. |
+
+Diagnostic frames in this format have no transaction token. After an unresolved read, subsequent otherwise-matching replies for that operation remain ambiguous within the supplied trace. Supply a separately recorded, complete transaction if its provenance can be established. Ambient frames and unsupported requests do not establish that a controller is installed. Repeated successful reads are separate observations.

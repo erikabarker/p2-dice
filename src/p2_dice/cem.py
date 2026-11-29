@@ -1,21 +1,28 @@
 """Import the early-P2 CEM hardware identification exchange documented by vtl."""
 
 import hashlib
+from collections.abc import Iterable
 from pathlib import Path
 
 from p2_dice.d2_trace import read_excerpt, records
 
-_REQUEST = bytes.fromhex("cb 50 b9 f0 00 00 00 00")
+CEM_IDENTIFICATION_REQUEST = bytes.fromhex("cb 50 b9 f0 00 00 00 00")
 
 
 def import_cem_identification(path: Path) -> dict[str, object]:
     """Decode one request plus its ordered three-frame reply from a CAN_HS excerpt."""
     raw = read_excerpt(path)
+    return decode_cem_identification(records(raw), hashlib.sha256(raw).hexdigest())
+
+
+def decode_cem_identification(
+    frames: Iterable[tuple[bool, int, bytes]], digest: str
+) -> dict[str, object]:
     requested = False
     replies: list[bytes] = []
-    for number, (sending, can_id, data) in enumerate(records(raw), 1):
+    for number, (sending, can_id, data) in enumerate(frames, 1):
         if sending:
-            if requested or can_id != 0x000FFFFE or data != _REQUEST:
+            if requested or can_id != 0x000FFFFE or data != CEM_IDENTIFICATION_REQUEST:
                 raise ValueError("Expected a single CEM hardware identification request")
             requested = True
         elif can_id == 0x01000003:
@@ -36,7 +43,7 @@ def import_cem_identification(path: Path) -> dict[str, object]:
         "protocol": "volvo_d2",
         "status": "identified",
         "evidence": "imported_trace",
-        "trace_sha256": hashlib.sha256(raw).hexdigest(),
+        "trace_sha256": digest,
         "response_can_id": "0x01000003",
         "identification": {"hardware_part_number": digits.lstrip("0")},
         "dtcs": None,

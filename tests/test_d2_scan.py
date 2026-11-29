@@ -1,0 +1,101 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from test_cem import END, MIDDLE, REQUEST, START
+from test_ecm import PAIR, QUERY
+
+from p2_dice.d2_scan import import_d2_scan
+
+ECM_REQUEST = f"CAN_HS ---> ID=000ffffe data={QUERY}"
+ECM_REPLY = f"CAN_HS <--- ID=00800021 data={PAIR}"
+UNSUPPORTED = "CAN_HS ---> ID=000ffffe data=cb 51 b9 f0 00 00 00 00"
+
+
+def scan(tmp_path: Path, *lines: str) -> dict:
+    path = tmp_path / "scan"
+    path.write_bytes("\r\n".join(lines).encode())
+    return json.loads(json.dumps(import_d2_scan(path)))
+
+
+def test_interleaved_reads_preserve_order_and_share_digest_of_exact_file(tmp_path: Path) -> None:
+    unrelated = "CAN_HS <--- ID=01000003 data=cd 50 e6 10 00 11 00 00"
+    report = scan(
+        tmp_path,
+        ECM_REPLY,
+        REQUEST,
+        START,
+        UNSUPPORTED,
+        ECM_REQUEST,
+        ECM_REPLY,
+        MIDDLE,
+        END,
+        unrelated,
+        ECM_REQUEST,
+    )
+    items = report["transactions"]
+    assert report["record_count"] == 10
+    assert report["trace_sha256"] == hashlib.sha256((tmp_path / "scan").read_bytes()).hexdigest()
+    assert [item["request_record"] for item in items] == [2, 4, 5, 10]
+    assert [item["status"] for item in items] == ["replied", "unsupported", "replied", "unanswered"]
+    assert [item["reply_records"] for item in items] == [[3, 7, 8], [], [6], []]
+    assert items[0]["result"]["identification"] == {"hardware_part_number": "1234567"}
+    assert items[2]["result"]["dtcs"] == ["ECM-1234", "ECM-5678"]
+    assert (
+        items[2]["result"]["trace_sha256"]
+        == items[0]["result"]["trace_sha256"]
+        == report["trace_sha256"]
+    )
+    assert all("result" not in items[i] for i in (1, 3))
+
+
+def test_repeated_request_after_missing_reply_cannot_claim_late_data(tmp_path: Path) -> None:
+    report = scan(tmp_path, ECM_REQUEST, ECM_REQUEST, ECM_REPLY)
+    first, repeated = report["transactions"]
+    assert first["status"] == "unanswered"
+    assert repeated["status"] == "ambiguous"
+    assert repeated["reply_records"] == [3]
+    assert "result" not in repeated
+
+
+def test_separate_completed_requests_to_same_ecu_are_both_reported(tmp_path: Path) -> None:
+    report = scan(tmp_path, ECM_REQUEST, ECM_REPLY, ECM_REQUEST, ECM_REPLY)
+    assert [item["status"] for item in report["transactions"]] == ["replied", "replied"]
+
+
+def test_unknown_request_to_same_target_interrupts_partial_reply(tmp_path: Path) -> None:
+    other_request = REQUEST.replace("b9 f0", "b9 f1")
+    report = scan(tmp_path, REQUEST, START, other_request, MIDDLE, END)
+    first, other = report["transactions"]
+    assert first["status"] == "invalid_reply"
+    assert first["reply_records"] == [2]
+    assert other["status"] == "unsupported"
+    assert "result" not in first
+    assert "result" not in other
+
+
+@pytest.mark.parametrize(
+    "reply", [ECM_REPLY.replace("ee 11", "7f ae"), ECM_REPLY.replace("12 34", "ff ff")]
+)
+def test_invalid_or_negative_reply_is_not_a_success(tmp_path: Path, reply: str) -> None:
+    item = scan(tmp_path, ECM_REQUEST, reply)["transactions"][0]
+    assert item["status"] == "invalid_reply"
+    assert item["reply_records"] == [2]
+    assert "result" not in item
+
+
+def test_unsupported_variant_cannot_supply_late_reply_for_supported_read(tmp_path: Path) -> None:
+    variant = REQUEST[:-2] + "01"
+    batches = scan(tmp_path, variant, REQUEST, START, MIDDLE, END)["transactions"]
+    assert [item["status"] for item in batches] == ["unsupported", "ambiguous"]
+
+
+def test_ambient_frames_never_create_a_request_or_establish_presence(tmp_path: Path) -> None:
+    assert scan(tmp_path, ECM_REPLY, START, MIDDLE, END)["transactions"] == []
+    assert scan(tmp_path)["record_count"] == 0
+
+
+def test_malformed_mixed_trace_is_rejected_without_partial_success(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="trace format"):
+        scan(tmp_path, ECM_REQUEST, ECM_REPLY, "truncated")

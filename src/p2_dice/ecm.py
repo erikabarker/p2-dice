@@ -1,23 +1,26 @@
 """Read Volvo ME7 two-byte trouble codes from a recorded D2 AE 11 exchange."""
 
 import hashlib
+from collections.abc import Iterable
 from pathlib import Path
 
 from p2_dice.d2_trace import read_excerpt, records
 
+ECM_DTCS_REQUEST = bytes.fromhex("cb 7a ae 11 00 00 00 00")
+
 
 def import_ecm_dtcs(path: Path) -> dict[str, object]:
     raw = read_excerpt(path)
+    return decode_ecm_dtcs(records(raw), hashlib.sha256(raw).hexdigest())
+
+
+def decode_ecm_dtcs(frames: Iterable[tuple[bool, int, bytes]], digest: str) -> dict[str, object]:
     requested = complete = False
     data = bytearray()
     sequence = 1
-    for sending, identifier, frame in records(raw):
+    for sending, identifier, frame in frames:
         if sending:
-            if (
-                requested
-                or identifier != 0x000FFFFE
-                or frame != bytes.fromhex("cb 7a ae 11 00 00 00 00")
-            ):
+            if requested or identifier != 0x000FFFFE or frame != ECM_DTCS_REQUEST:
                 raise ValueError("Expected one petrol ECM DTC request")
             requested = True
             continue
@@ -53,7 +56,7 @@ def import_ecm_dtcs(path: Path) -> dict[str, object]:
         "protocol": "volvo_d2",
         "status": "dtcs_reported",
         "evidence": "imported_trace",
-        "trace_sha256": hashlib.sha256(raw).hexdigest(),
+        "trace_sha256": digest,
         "response_can_id": "0x00800021",
         "identification": None,
         "dtcs": codes,
