@@ -137,3 +137,24 @@ def test_terminal_response_retires_request_even_if_payload_is_rejected(
 ) -> None:
     items = scan(tmp_path, ECM_REQUEST, first, ECM_REQUEST, ECM_REPLY)["transactions"]
     assert [item["status"] for item in items] == ["invalid_reply", retry]
+
+
+def test_selectorless_negative_cannot_retire_overlapping_same_service_request(
+    tmp_path: Path,
+) -> None:
+    other_selector = REQUEST.replace("b9 f0", "b9 f1")
+    negative = START.replace("8f 50 f9 f0 00", "cc 50 7f b9 22")
+    items = scan(tmp_path, other_selector, REQUEST, negative, REQUEST, START, MIDDLE, END)[
+        "transactions"
+    ]
+    assert [item["status"] for item in items] == ["unsupported", "ambiguous", "ambiguous"]
+    assert all("result" not in item for item in items)
+
+
+def test_terminal_negative_after_different_service_allows_positive_retry(tmp_path: Path) -> None:
+    other_service = ECM_REQUEST.replace("ae 11", "b9 f0")
+    negative = ECM_REPLY.replace("ee 11 12", "7f ae 22")
+    items = scan(tmp_path, other_service, ECM_REQUEST, negative, ECM_REQUEST, ECM_REPLY)[
+        "transactions"
+    ]
+    assert [item["status"] for item in items] == ["unsupported", "invalid_reply", "replied"]

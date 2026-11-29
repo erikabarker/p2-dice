@@ -81,6 +81,7 @@ def import_d2_scan(path: Path) -> ScanReport:
     active: dict[int, _Transaction] = {}
     unresolved: set[int] = set()
     open_streams: dict[int, int] = {}
+    unsupported_same_service: set[int] = set()
     number = 0
     for number, frame in enumerate(records(raw), 1):
         sending, identifier, data = frame
@@ -102,9 +103,11 @@ def import_d2_scan(path: Path) -> ScanReport:
             if op is not None and data == op.request:
                 item.update(operation=op.name, status="unanswered")
                 active[target] = _Transaction(op, item, target in unresolved)
-            elif op is not None and data[1:4] == op.request[1:4]:
-                # A variant with the same response signature can leave an indistinguishable late reply.
-                unresolved.add(target)
+            elif op is not None and data[2] == op.request[2]:
+                # Unsupported reads have no validated completion in this importer.
+                unsupported_same_service.add(target)
+                if data[3] == op.request[3]:
+                    unresolved.add(target)
         else:
             op = _BY_REPLY.get(identifier)
             if op is None:
@@ -118,7 +121,11 @@ def import_d2_scan(path: Path) -> ScanReport:
             transaction = active.get(op.request[1])
             if transaction is None:
                 continue
-            matches = data[1:4] in (op.positive, bytes((op.request[1], 0x7F, op.request[2])))
+            negative = data[1:4] == bytes((op.request[1], 0x7F, op.request[2]))
+            if negative and op.request[1] in unsupported_same_service:
+                # Negatives echo the service but omit the selector.
+                transaction.repeated = True
+            matches = negative or data[1:4] == op.positive
             # A completed last frame ends this stream. Unrelated later traffic is not its reply.
             last_data = transaction.replies[-1][1][2] if transaction.replies else b""
             continuing = bool(last_data) and not last_data[0] & 0x40
