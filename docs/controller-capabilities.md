@@ -7,7 +7,7 @@ identifies saved-trace imports. An empty list means no implemented read is
 listed for that controller. A generic OBD responder address alone does not
 identify a Volvo controller.
 
-Owner preferences use the vehicle's fitted controls. Maintenance entries are
+Owner preferences identify cabin controls or explicitly name workshop-only settings. Maintenance entries are
 physical checks. Experiments are proposed comparisons carried out by the
 driver using the trip analyzer; none sends a controller command. The shared
 MY04 V70/V70 R/XC70 owner manual describes multiple markets and options.

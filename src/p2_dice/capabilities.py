@@ -59,6 +59,20 @@ _PREFERENCES: dict[str, tuple[Candidate, ...]] = {
             "source": _OWNER,
         },
     ),
+    "REM": (
+        {
+            "title": "Rear wiper when reversing",
+            "detail": "With front wipers active, reverse can start intermittent rear wiping. Volvo lists workshop disablement. REM operates the rear wiper; the manual does not identify which controller stores the setting. Owner manual, p. 38.",
+            "source": _OWNER,
+        },
+    ),
+    "UEM": (
+        {
+            "title": "Approach-light duration",
+            "detail": "The remote activates approach lighting. Volvo lists workshop-selectable durations of 30, 60 or 90 seconds. UEM receives the remote input; the manual does not identify where the setting is stored. Owner manual, remote control section.",
+            "source": _OWNER,
+        },
+    ),
     "PSM": (
         {
             "title": "Power seat memory",
