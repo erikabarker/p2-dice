@@ -22,6 +22,7 @@ def test_keeps_every_source_anonymous_and_discovers_only_advertised_pages() -> N
     )
     result = read_capabilities(link)
     assert result["kind"] == "obd-capabilities"
+    assert "oxygen_positions" not in result
     assert result["status"] == "complete"
     fuel, speed = result["sources"]
     assert [source["source_address"] for source in result["sources"]] == ["0x12", "0x13"]
@@ -189,3 +190,62 @@ def test_native_setup_failure_saves_partial_json(
     assert result["error"] == str(error)
     assert result["sources"] == []
     assert output.stat().st_mode & 0o777 == 0o600
+
+
+def test_parked_oxygen_positions_are_scoped_to_the_advertising_source() -> None:
+    support = response("41 00 00 00 20 00") + response("41 00 00 00 20 00", 0x13)
+    result = read_capabilities(
+        snapshot_script(
+            [
+                ("01 00", support),
+                (
+                    "01 13",
+                    response("7f 01 78")
+                    + response("41 13 83")
+                    + response("41 13 83 00 00 00")
+                    + response("41 13 00", 0x17),
+                ),
+            ]
+        )
+    )
+    assert "oxygen_positions" in result
+    first, silent, unexpected = result["oxygen_positions"]
+    assert result["status"] == "complete"
+    assert (first["source_address"], first["status"], first["positions"]) == (
+        "0x12",
+        "replied",
+        ["Bank 1, sensor 1", "Bank 1, sensor 2", "Bank 2, sensor 4"],
+    )
+    assert len(first["raw_frames"]) == 3
+    assert (silent["source_address"], silent["status"], silent["raw_frames"]) == (
+        "0x13",
+        "no_reply",
+        [],
+    )
+    assert unexpected["status"] == "unexpected_source"
+    assert not unexpected["advertised"]
+    assert not unexpected["positions"]
+    assert len(unexpected["raw_frames"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("reply", "status"),
+    [
+        (b"", "no_reply"),
+        (response("7f 01 78"), "response_pending"),
+        (response("7f 01 12"), "negative_response"),
+        (response("41 13 01 00"), "invalid_length"),
+        (response("41 13 03") + response("41 13 83"), "conflicting_reply"),
+        (response("41 13 00"), "replied"),
+    ],
+)
+def test_optional_position_evidence_does_not_invalidate_support_pages(
+    reply: bytes, status: str
+) -> None:
+    link = snapshot_script([("01 00", response("41 00 00 00 20 00")), ("01 13", reply)])
+    result = read_capabilities(link)
+    assert result["status"] == "complete"
+    assert "oxygen_positions" in result
+    read = result["oxygen_positions"][0]
+    assert (read["status"], read["positions"]) == (status, [])
+    assert not link.steps
