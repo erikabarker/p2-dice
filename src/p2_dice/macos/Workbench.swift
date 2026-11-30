@@ -50,6 +50,8 @@ struct Workbench: View {
   @ViewState private var commands = false
   @ViewState private var scanStarted = false
   @ViewState private var driveHistory = false
+  @ViewState private var electricalChecks = false
+  @ViewState private var electricalSearch = ""
   @ViewState private var driveReport: URL?
   @ViewState private var previousScan: Date?
   @ViewState private var previousEmissions: String?
@@ -125,6 +127,7 @@ struct Workbench: View {
         }
         Menu {
           Button("Scan parked car…") { controllerRead = true }.disabled(!canScan)
+          Button("Electrical checks…") { openElectrical("") }
           Button("Service commands…") { commands = true }
           Button("Repair history") { repairs = true }
           Button("Scan reports") { reports = true }
@@ -142,7 +145,7 @@ struct Workbench: View {
           Button("Check supported signals…") { probe = true }.disabled(store.busy)
           Toggle("Read emissions on connection", isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })).disabled(store.busy)
           Button("Read emissions only") { store.beginSession() }.disabled(store.busy || store.adapters != 1)
-        } label: { Image(systemName: "ellipsis.circle") }
+        } label: { Label("Tools", systemImage: "wrench.and.screwdriver") }
           .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More tools")
       }.padding()
       Divider()
@@ -285,6 +288,9 @@ struct Workbench: View {
         .frame(minWidth: 240, idealWidth: 295, maxWidth: 390)
       }
       }
+    }
+    .sheet(isPresented: $electricalChecks) {
+      ElectricalChecks(store: store, initialSearch: electricalSearch)
     }
     .sheet(isPresented: $driveHistory) {
       VStack(alignment: .leading, spacing: 12) {
@@ -440,12 +446,19 @@ struct Workbench: View {
         }
         Divider()
         HStack(alignment: .top, spacing: 24) {
-          VStack(alignment: .leading, spacing: 10) {
-            Text("Your car").font(.title3.bold())
-            VehiclePlan(selection: Binding(get: { selected }, set: { selected = $0; mode = "Vehicle plan" }),
-                        captures: store.data?.captures ?? [], filter: "All")
-              .frame(minHeight: 240, idealHeight: 310)
-          }.frame(maxWidth: .infinity, alignment: .leading)
+          OwnerVehicleMap(
+            data: store.data, settingsPath: try? store.resourcePath("case-path"),
+            showController: { selected = $0; mode = "Vehicle plan" },
+            showComponent: { code in
+              partFilter = ""
+              componentSystem = ""
+              tracedOnly = false
+              partID = code
+              mode = "Components"
+            },
+            showLamp: { code in lampFilter = ""; lampCode = code; mode = "Lighting" },
+            showElectrical: openElectrical
+          ).frame(maxWidth: .infinity, alignment: .leading)
           Divider()
           VStack(alignment: .leading, spacing: 12) {
             Text("Last drive").font(.title3.bold())
@@ -485,6 +498,11 @@ struct Workbench: View {
         DisclosureGroup("Activity log", isExpanded: $activityExpanded) { activity.frame(height: 155) }
       }.padding(24).frame(maxWidth: 1450, alignment: .leading)
     }
+  }
+
+  private func openElectrical(_ search: String) {
+    electricalSearch = search
+    electricalChecks = true
   }
 
   private func openLastDrive() {
