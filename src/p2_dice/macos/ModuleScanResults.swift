@@ -1,5 +1,7 @@
 import SwiftUI
 
+private typealias ScanState<Value> = SwiftUI.State<Value>
+
 enum D2Read: String, CaseIterable {
   case cem = "cem_identification"
   case ecm = "ecm_dtcs"
@@ -177,6 +179,55 @@ struct ModuleEvidence: Identifiable {
   }
 }
 
+enum ShopCodeStatus: String {
+  case present = "Reported again"
+  case absent = "Absent from this fault list"
+  case noReply = "No fault-list reply"
+  case identity = "Identification only"
+  case unchecked = "Fault list not checked"
+  case incomplete = "Fault list inconclusive"
+  case noNewerRead = "No later scan confirmed"
+
+  static func compare(_ entry: ElectricalHistory, with read: ParkedControllerRead?) -> Self {
+    guard let read else { return .unchecked }
+    let day = DateFormatter()
+    day.locale = Locale(identifier: "en_US_POSIX")
+    day.dateFormat = "yyyy-MM-dd"
+    day.isLenient = false
+    if let reported = caseTimestamp(entry.date) {
+      guard reported < read.started_at else { return .noNewerRead }
+    } else {
+      guard let reported = day.date(from: entry.date), day.string(from: reported) == entry.date,
+        day.string(from: read.started_at) > entry.date else { return .noNewerRead }
+    }
+    let operations = read.operations.filter { $0.module == entry.module }
+    let faults = operations.filter { $0.read == .ecm || $0.read == .tcmFaults }
+    guard !faults.isEmpty else {
+      let identified = operations.contains { operation in
+        guard operation.status == "replied", let kind = operation.read,
+          kind == .cem || kind == .tcm else { return false }
+        return read.replies.contains { $0.module == entry.module && kind.validatedReply($0) != nil }
+      }
+      return identified ? .identity : .unchecked
+    }
+    guard faults.count == 1, let faultRead = faults.first else { return .incomplete }
+    switch faultRead.status {
+    case "no_reply", "unanswered": return .noReply
+    case "not_attempted", "before_send": return .unchecked
+    case "replied": break
+    default: return .incomplete
+    }
+    guard entry.module == "ECM", faultRead.read == .ecm,
+      entry.code.range(of: #"^ECM-[0-9A-F]{4}$"#, options: .regularExpression) != nil else { return .incomplete }
+    let replies = read.replies.filter { $0.module == entry.module }
+    guard replies.count == 1, let reply = replies.first, D2Read.ecm.validatedReply(reply) != nil,
+      reply.response_can_id?.lowercased() == "0x00800021", let codes = reply.dtcs,
+      codes.allSatisfy({ $0.range(of: #"^ECM-[0-9A-F]{4}$"#, options: .regularExpression) != nil })
+    else { return .incomplete }
+    return codes.contains(entry.code) ? .present : .absent
+  }
+}
+
 struct ParkedReadRows: View {
   let read: ParkedControllerRead
   var module: String?
@@ -200,6 +251,9 @@ struct ModuleScanResults: View {
   let reports: [ReportArchive.ShopReport]
   let reportError: String?
   var lastControllerRead: ParkedControllerRead?
+  var recordDrive: (() -> Void)? = nil
+  @ScanState private var compareCodes = false
+  @ScanState private var codeSearch = ""
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -207,6 +261,9 @@ struct ModuleScanResults: View {
       HStack {
         Text("Module scan results").font(.title2.bold())
         Spacer()
+        if let recordDrive {
+          Button("Record a drive", action: recordDrive).buttonStyle(.borderedProminent)
+        }
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if !data.scan_batches.isEmpty || !data.individualD2Reads.isEmpty {
@@ -220,6 +277,34 @@ struct ModuleScanResults: View {
       Divider()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 16) {
+          let history = ElectricalHistory.rows(reports)
+          if !history.isEmpty {
+            DisclosureGroup("Recheck earlier shop codes", isExpanded: $compareCodes) {
+              VStack(alignment: .leading, spacing: 10) {
+                Text(lastControllerRead.map {
+                  "Compared with parked scan on " + $0.started_at.formatted(date: .abbreviated, time: .shortened)
+                } ?? "No parked controller scan saved yet.")
+                  .font(.callout).foregroundStyle(.secondary)
+                TextField("Find a code, module or symptom", text: $codeSearch).textFieldStyle(.roundedBorder)
+                let matches = history.filter {
+                  electricalMatches(codeSearch, in: [$0.code, $0.module, $0.wording, $0.source])
+                }
+                if matches.isEmpty { Text("No matching shop codes.").foregroundStyle(.secondary) }
+                ForEach(matches) { entry in
+                  HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(entry.code + " · " + entry.wording)
+                      Text(entry.source + " · " + entry.date).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(ShopCodeStatus.compare(entry, with: lastControllerRead).rawValue)
+                      .font(.callout.bold())
+                  }
+                  Divider()
+                }
+              }.padding(.top, 4)
+            }
+          }
           let comparison = ModuleEvidence.rows(
             reports: reports, read: lastControllerRead, archivedReplies: data.validatedD2Replies)
           if !comparison.isEmpty {
@@ -326,7 +411,8 @@ struct ModuleScanResults: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       }
-    }.padding().frame(minWidth: 650, idealWidth: 760, minHeight: 360, idealHeight: 550)
+    }.onAppear { compareCodes = recordDrive != nil || lastControllerRead != nil }
+    .padding().frame(minWidth: 650, idealWidth: 760, minHeight: 360, idealHeight: 550)
   }
 
   private func shopReport(_ report: ReportArchive.ShopReport) -> some View {

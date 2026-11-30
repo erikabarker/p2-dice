@@ -88,6 +88,36 @@ struct ScanOverviewCheck {
     precondition(independence.map(\.id) == ["TCM", "CEM"])
     precondition(independence[0].hardware == "No reply\nEarlier trace · Identification reply")
     precondition(independence[0].faults == "Fault-list reply · Codes undecoded")
+    func check(_ module: String, code: String, date: String = "1999-01-15", read: ParkedControllerRead?) -> ShopCodeStatus {
+      ShopCodeStatus.compare(.init(id: "row", date: date, source: "Shop", module: module,
+        code: code, wording: "Archived finding"), with: read)
+    }
+    let date = try Date("2000-04-02T12:00:00Z", strategy: .iso8601)
+    let ecmCapture = CaseData.Capture(module: "ECM", status: "dtcs_reported", response_can_id: "0x00800021",
+      trace_sha256: "synthetic", protocol: "volvo_d2", evidence: "imported_trace", identification: nil, dtcs: ["ECM-1234"])
+    let later = ParkedControllerRead(started_at: date, operations: [
+      .init(module: "ECM", status: "replied", summary: "", operation: "ecm_dtcs"),
+      .init(module: "CEM", status: "replied", summary: "", operation: "cem_identification"),
+      .init(module: "TCM", status: "no_reply", summary: "", operation: "tcm_fault_list")
+    ], replies: [ecmCapture,rows[0].result!])
+    precondition(check("ECM", code: "ECM-1234", read: later) == .present)
+    precondition(check("ECM", code: "ECM-ABCD", read: later) == .absent)
+    precondition(check("ECM", code: "ECM-1234", date: "2002-01-01", read: later) == .noNewerRead)
+    precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: later) == .noNewerRead)
+    precondition(check("UEM", code: "UEM-9999", read: later) == .unchecked)
+    precondition(check("CCM", code: "CCM-AAAA", read: later) == .unchecked)
+    precondition(check("CEM", code: "CEM-1000", read: later) == .identity)
+    precondition(check("TCM", code: "TCM-1001", read: later) == .noReply)
+    precondition(check("ECM", code: "ECM-1234", read: nil) == .unchecked)
+    let missing = ParkedControllerRead(started_at: date, operations: later.operations, replies: [])
+    precondition(check("ECM", code: "ECM-1234", read: missing) == .incomplete)
+    var stages = later
+    stages.baseline_stages = ["usb_handoff": .init(status: "complete"), "supported_signals": .init(status: "partial")]
+    precondition(!stages.completedNativeRead)
+    stages.baseline_stages?["supported_signals"] = .init(status: "complete")
+    precondition(stages.completedNativeRead)
+    stages.baseline_stages?["usb_handoff"] = .init(status: "error")
+    precondition(!stages.completedNativeRead)
     let archived = ModuleEvidence.rows(reports: [], read: nil, archivedReplies: data.validatedD2Replies + [rawTCM])
     precondition(archived.first { $0.id == "TCM" }?.hardware == "Not tested\nEarlier trace · Identification reply")
     precondition(archived.first { $0.id == "CEM" }?.hardware.contains("Earlier trace · 1234567") == true)

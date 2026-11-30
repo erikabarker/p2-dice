@@ -1,6 +1,9 @@
 import AppKit
 import PDFKit
+import QuickLook
 import SwiftUI
+
+private struct SignalReportSettings: Decodable { let signal_report: String? }
 
 private typealias ViewState<Value> = SwiftUI.State<Value>
 
@@ -55,8 +58,12 @@ struct Workbench: View {
   @ViewState private var electricalChecks = false
   @ViewState private var electricalSearch = ""
   @ViewState private var driveReport: URL?
+  @ViewState private var signalReport: URL?
+  @ViewState private var signalPreview: URL?
   @ViewState private var mapRevision = 0
   @ViewState private var previousScan: Date?
+  @ViewState private var newParkedScan: Date?
+  @ViewState private var scanRequestTime: Date?
   @ViewState private var previousEmissions: String?
   @ViewState private var scanFeedback = ""
   private var componentSystems: [String] {
@@ -292,6 +299,7 @@ struct Workbench: View {
       }
       }
     }
+    .quickLookPreview($signalPreview)
     .sheet(isPresented: $electricalChecks) {
       ElectricalChecks(store: store, initialSearch: electricalSearch)
     }
@@ -325,6 +333,8 @@ struct Workbench: View {
       Button("Cancel", role: .cancel) {}
       Button("Start scan") {
         previousScan = store.lastControllerRead?.started_at
+        scanRequestTime = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        newParkedScan = nil
         previousEmissions = store.data?.last_parked_session?.time
         scanFeedback = ""
         scanStarted = true
@@ -354,13 +364,19 @@ struct Workbench: View {
         reloadShopHistory()
       }
       if let path = try? store.resourcePath("case-path") {
-        driveReport = data?.lastDrive?.reportURL(settings: URL(fileURLWithPath: path))
+        let settings = URL(fileURLWithPath: path)
+        driveReport = data?.lastDrive?.reportURL(settings: settings)
+        let metadata = (try? Data(contentsOf: settings)).flatMap { try? JSONDecoder().decode(SignalReportSettings.self, from: $0) }
+        signalReport = metadata?.signal_report.flatMap {
+          MapFinding.Source(title: "Unresolved readings", path: $0).previewURL(in: settings.deletingLastPathComponent())
+        }
       }
     }
     .onChange(of: store.busy) { _, busy in
       guard scanStarted && !busy else { return }
       scanStarted = false
       if let date = store.lastControllerRead?.started_at, date != previousScan {
+        if let requested = scanRequestTime, date >= requested { newParkedScan = date }
         reloadShopHistory()
         scanResults = true
       } else if let time = store.data?.last_parked_session?.time, time != previousEmissions {
@@ -370,6 +386,7 @@ struct Workbench: View {
         activityExpanded = true
       }
     }
+    .onChange(of: store.adapters) { _, count in if count != 1 { newParkedScan = nil } }
     .onDisappear { playback?.cancel() }
     .alert("Read OBD support while parked?", isPresented: $probe) {
       Button("Cancel", role: .cancel) {}
@@ -393,7 +410,14 @@ struct Workbench: View {
     .sheet(isPresented: $scanResults) {
       if let data = store.data {
         ModuleScanResults(data: data, reports: shopReports, reportError: shopReportError,
-                          lastControllerRead: store.lastControllerRead)
+                          lastControllerRead: store.lastControllerRead,
+                          recordDrive: postScanRecordingSource.map { source in
+                            {
+                              guard postScanRecordingSource == source else { return }
+                              store.startTrip(source, profile: .combined)
+                              if store.tripActive { scanResults = false; mode = "Overview" }
+                            }
+                          })
       }
     }
     .sheet(isPresented: $symptomEntry) {
@@ -417,6 +441,13 @@ struct Workbench: View {
       }.padding(20).frame(width: 420)
     }
   }
+  private var postScanRecordingSource: String? {
+    guard !store.busy, !store.tripActive, store.adapters == 1, store.recognizedVehicle != .differentVehicle,
+      let read = store.lastControllerRead, read.started_at == newParkedScan, read.completedNativeRead,
+      let source = store.data?.recordingSource, store.tripSources.contains(source) else { return nil }
+    return source
+  }
+
   private var canScan: Bool {
     !store.busy && !store.tripActive && store.recognizedVehicle != .differentVehicle
       && (store.adapters == 1 || store.parkedBridge != nil) && (store.adapters ?? 0) <= 1
@@ -513,6 +544,7 @@ struct Workbench: View {
         HStack {
           Button("Ask about my car…") { agent = true }
           Button("Electrical checks") { openElectrical("") }
+          if let signalReport { Button("Unresolved readings") { signalPreview = signalReport } }
           Button("Repair history") { repairs = true }
           Spacer()
           if driveReport != nil || (store.data?.trips.count ?? 0) > 1 {

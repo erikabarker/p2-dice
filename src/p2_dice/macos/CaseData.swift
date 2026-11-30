@@ -25,6 +25,14 @@ struct ParkedControllerRead: Decodable {
     let module, status, summary: String
     var operation: String? = nil
   }
+  struct Stage: Decodable { let status: String }
+  var baseline_stages: [String: Stage]? = nil
+
+  var completedNativeRead: Bool {
+    guard baseline_stages?["usb_handoff"]?.status == "complete" else { return false }
+    return ["supported_signals", "emissions"].contains { baseline_stages?[$0]?.status == "complete" }
+  }
+
   let started_at: Date
   let operations: [Operation]
   let replies: [CaseData.Capture]
