@@ -61,7 +61,11 @@ struct MapFinding: Decodable, Identifiable {
     guard file.standardizedFileURL.resolvingSymlinksInPath().pathComponents.starts(with: root.pathComponents)
     else { throw CocoaError(.fileReadNoPermission) }
     do {
-      return try JSONDecoder().decode([MapFinding].self, from: Data(contentsOf: file))
+      let findings = try JSONDecoder().decode([MapFinding].self, from: Data(contentsOf: file))
+      guard Set(findings.map(\.id)).count == findings.count else {
+        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Duplicate inspection identifier."))
+      }
+      return findings
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
   }
 }
