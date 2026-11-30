@@ -1,7 +1,22 @@
 import Foundation
+import PDFKit
+
+func caseTimestamp(_ text: String) -> Date? {
+  (try? Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)))
+    ?? (try? Date(text, strategy: .iso8601))
+}
+
+extension CaseData.ParkedSession {
+  func isNewer(than controller: ParkedControllerRead?) -> Bool {
+    guard let controller else { return true }
+    return caseTimestamp(time).map { $0 > controller.started_at } ?? false
+  }
+}
+
 
 extension CaseData.Trip {
   var recordingDate: Date? {
+    if let start = summary.started_at.flatMap(caseTimestamp) { return start }
     guard name.hasPrefix("trip-"), let stamp = name.dropFirst(5).split(separator: "-").first,
       stamp.hasSuffix("Z"), stamp.count >= 16 else { return nil }
     let formatter = DateFormatter()
@@ -24,7 +39,7 @@ extension CaseData.Trip {
     let directory = settings.deletingLastPathComponent().resolvingSymlinksInPath()
     let report = directory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
     guard report.path.hasPrefix(directory.path + "/"), report.pathExtension.lowercased() == "pdf",
-      FileManager.default.isReadableFile(atPath: report.path) else { return nil }
+      (PDFDocument(url: report)?.pageCount ?? 0) > 0 else { return nil }
     return report
   }
 }
@@ -41,7 +56,7 @@ extension CaseData {
       let sources = Dictionary(grouping: measured, by: \.source).filter { _, readings in
         Set(readings.map(\.pid)).isSuperset(of: ["0D", "0C", "10"])
       }
-      if sources.count == 1 { return sources.keys.first }
+      if !sources.isEmpty { return sources.count == 1 ? sources.keys.first : nil }
     }
     for entry in discoveries.reversed() {
       let candidates = entry.data.sources.filter { source in

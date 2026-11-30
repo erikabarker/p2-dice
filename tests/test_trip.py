@@ -147,3 +147,13 @@ def test_recorder_partial_fuel_retains_distance(
     assert result["us_mpg"] is None
     assert result["fuel_covered_s"] == 0
     assert result["recording_incomplete"]
+
+
+def test_configured_recording_keeps_its_first_timestamp(tmp_path: Path) -> None:
+    path = tmp_path / "commute.csv"
+    path.write_text(
+        "timestamp_utc,elapsed_s,speed_kph,fuel_rate_lph\n"
+        "2001-02-03T09:30:00Z,0,60,7\n"
+        "2001-02-03T09:30:01Z,1,60,7\n"
+    )
+    assert trip_efficiency(path)["started_at"] == "2001-02-03T09:30:00Z"

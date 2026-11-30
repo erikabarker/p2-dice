@@ -71,6 +71,7 @@ def test_native_overview_decodes_mixed_batches_and_individual_imports(tmp_path: 
         {"name": name, "summary": summary}
         for name in [newest, "trip-19991231T123455000000Z-sample.csv", "legacy.csv"]
     ]
+    case["trips"][2]["summary"] = {**summary, "started_at": "2002-01-02T12:00:00Z"}
     signals = dict(speed_kph="advertised", rpm="advertised", maf_gps="advertised")
     case["discoveries"] = [
         {
@@ -85,7 +86,8 @@ def test_native_overview_decodes_mixed_batches_and_individual_imports(tmp_path: 
         }
     ]
     case["drive_reports"] = {newest: "findings.pdf", "legacy.csv": "../outside.pdf"}
-    (tmp_path / "findings.pdf").touch()
-    path = tmp_path / "case.json"
+    directory = tmp_path / "case"
+    directory.mkdir()
+    path = directory / "case.json"
     path.write_text(json.dumps(case))
     subprocess.run([binary, path], check=True)
