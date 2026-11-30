@@ -49,8 +49,15 @@ def record_case(
         event: dict[str, object] = {key: row[key] for key in fields if key in row}
         if (combined or fuel_diagnostics) and row["status"] in ("ok", "partial"):
             raw = json.loads(str(row["raw_json"]))
-            if combined and "elapsed_s" in raw["0D"]:
-                event["speed_elapsed_s"] = raw["0D"]["elapsed_s"]
+            if combined:
+                for pid, field in (
+                    ("0D", "speed_elapsed_s"),
+                    ("0C", "rpm_elapsed_s"),
+                    ("04", "load_elapsed_s"),
+                    ("5E", "fuel_elapsed_s"),
+                ):
+                    if "elapsed_s" in raw[pid]:
+                        event[field] = raw[pid]["elapsed_s"]
             if row["status"] == "partial":
                 event["signal_status"] = {
                     key: value["status"] for key, value in raw.items() if isinstance(value, dict)

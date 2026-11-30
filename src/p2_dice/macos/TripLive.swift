@@ -16,7 +16,7 @@ enum TripProfile: String, CaseIterable {
 
 struct TripSample: Decodable {
   let status, timestamp_utc: String
-  let speed_elapsed_s: Double?
+  let speed_elapsed_s, rpm_elapsed_s, load_elapsed_s, fuel_elapsed_s: Double?
   let elapsed_s: Double
   let speed_kph, fuel_rate_lph, maf_gps, rpm, load_pct: Double?
   let fuel_system_1, fuel_system_2: String?
@@ -49,13 +49,20 @@ struct TripLive {
     if row.measured {
       samples += 1
       if let prev = latest, prev.measured {
-        let dt = (row.speed_elapsed_s ?? row.elapsed_s) - (prev.speed_elapsed_s ?? prev.elapsed_s)
+        let speedStart = prev.speed_elapsed_s ?? prev.elapsed_s
+        let speedEnd = row.speed_elapsed_s ?? row.elapsed_s
+        let dt = speedEnd - speedStart
         if dt > 0 && dt <= 5, let a = prev.speed_kph, let b = row.speed_kph {
           coveredSeconds += dt
           distanceKm += (a + b) / 2 * dt / 3600
           if let x = prev.rpm, let y = row.rpm {
-            rpmCoverage += dt
-            if a == 0 && b == 0 && x > 0 && y > 0 { stoppedRunningSeconds += dt }
+            let rpmStart = prev.rpm_elapsed_s ?? prev.elapsed_s
+            let rpmEnd = row.rpm_elapsed_s ?? row.elapsed_s
+            let overlap = min(speedEnd, rpmEnd) - max(speedStart, rpmStart)
+            if overlap > 0 && rpmEnd - rpmStart <= 5 {
+              rpmCoverage += overlap
+              if a == 0 && b == 0 && x > 0 && y > 0 { stoppedRunningSeconds += overlap }
+            }
           }
         }
       }

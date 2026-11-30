@@ -27,6 +27,12 @@ import Foundation
       #"{"status":"partial","timestamp_utc":"2026-01-01T00:00:10Z","elapsed_s":10,"speed_elapsed_s":8,"speed_kph":50}"#,
     ] { combined.receive(try sample(text)) }
     precondition(combined.coveredSeconds == 0 && combined.distanceKm == 0)
+    var stopped = TripLive(profile: .combined)
+    for text in [
+      #"{"status":"partial","timestamp_utc":"2026-01-01T00:00:02Z","elapsed_s":2,"speed_elapsed_s":1,"rpm_elapsed_s":1.5,"speed_kph":0,"rpm":800}"#,
+      #"{"status":"partial","timestamp_utc":"2026-01-01T00:00:08Z","elapsed_s":8,"speed_elapsed_s":5,"rpm_elapsed_s":7,"speed_kph":0,"rpm":800}"#,
+    ] { stopped.receive(try sample(text)) }
+    precondition(stopped.coveredSeconds == 4 && stopped.rpmCoverage == 0 && stopped.stoppedRunningSeconds == 0)
     print("Partial samples, distance, stationary RPM evidence, UTC and gaps verified")
   }
 }

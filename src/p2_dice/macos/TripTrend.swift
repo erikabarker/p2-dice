@@ -16,19 +16,20 @@ struct TripTrend: View {
     var previous: Double?
     var segment = 0
     for row in samples {
-      let value: Double? =
+      let (value, signalTime): (Double?, Double?) =
         switch signal {
-        case "Load": row.load_pct
-        case "Fuel rate": row.fuel_rate_lph
-        default: row.speed_kph.map { metric ? $0 : $0 / 1.609344 }
+        case "Load": (row.load_pct, row.load_elapsed_s)
+        case "Fuel rate": (row.fuel_rate_lph, row.fuel_elapsed_s)
+        default: (row.speed_kph.map { metric ? $0 : $0 / 1.609344 }, row.speed_elapsed_s)
         }
       guard row.measured, let value else {
         previous = nil
         continue
       }
-      if previous.map({ row.elapsed_s - $0 > 5 }) ?? true { segment += 1 }
-      points.append(Point(id: row.elapsed_s, value: value, segment: segment))
-      previous = row.elapsed_s
+      let elapsed = signalTime ?? row.elapsed_s
+      if previous.map({ elapsed - $0 > 5 }) ?? true { segment += 1 }
+      points.append(Point(id: elapsed, value: value, segment: segment))
+      previous = elapsed
     }
     return points
   }

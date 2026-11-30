@@ -25,11 +25,24 @@ def test_combined_coverage_uses_real_query_completion_times(
     with path.open("w", newline="") as file:
         out = csv.writer(file)
         out.writerow(
-            ["elapsed_s", "speed_kph", "fuel_rate_lph", "status", "fuel_system_1", "raw_json"]
+            [
+                "elapsed_s",
+                "speed_kph",
+                "fuel_rate_lph",
+                "status",
+                "fuel_system_1",
+                "raw_json",
+                "timestamp_utc",
+                "source_address",
+                "short_trim_b1_pct",
+                "maf_gps",
+                "rpm",
+                "load_pct",
+            ]
         )
-        for end, speed, fuel in zip((7, 10), speed_times, fuel_times, strict=True):
-            raw = {"0D": {"elapsed_s": speed}, "5E": {"elapsed_s": fuel}}
-            out.writerow([end, 100, 10, "partial", "", json.dumps(raw)])
+        for end, speed, fuel, load in zip((7, 10), speed_times, fuel_times, (3, 9), strict=True):
+            raw = {"0D": {"elapsed_s": speed}, "5E": {"elapsed_s": fuel}, "04": {"elapsed_s": load}}
+            out.writerow([end, 100, 10, "partial", "", json.dumps(raw), "", "0x12", "", "", "", 35])
     report = trip_efficiency(path, allow_incomplete=True)
     assert report["covered_s"] == covered
     assert report["distance_km"] == pytest.approx(100 * covered / 3600)
@@ -39,7 +52,19 @@ def test_combined_coverage_uses_real_query_completion_times(
     else:
         assert report["fuel_l"] == pytest.approx(fuel_liters)
         assert report["fuel_covered_s"] == 3
+        bands = report["speed_bands"]
+        assert isinstance(bands, list)
+        assert bands[0]["load_seconds"] == 0
         assert report["us_mpg"] == pytest.approx(10 * 3.785411784 / 1.609344)
+
+
+def test_generic_csv_with_extra_columns_retains_its_own_timeline(tmp_path: Path) -> None:
+    path = tmp_path / "trip.csv"
+    path.write_text(
+        "elapsed_s,speed_kph,fuel_rate_lph,status,fuel_system_1,raw_json\n"
+        "1,50,5,ok,,vendor data\n3,50,5,ok,,vendor data\n"
+    )
+    assert trip_efficiency(path)["covered_s"] == 2
 
 
 def test_highway_comparison_uses_only_observed_intervals_in_each_band(tmp_path: Path) -> None:
