@@ -5,6 +5,12 @@ struct ScanOverviewCheck {
   static func main() throws {
     let data = try JSONDecoder().decode(
       CaseData.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+    let settings = URL(fileURLWithPath: CommandLine.arguments[1])
+    precondition(data.lastDrive?.name.hasSuffix(".partial") == true)
+    precondition(data.lastDrive?.recordingDate == (try? Date("2001-01-02T12:00:00Z", strategy: .iso8601)))
+    precondition(data.lastDrive?.reportURL(settings: settings)?.lastPathComponent == "findings.pdf")
+    precondition(data.trips.last?.reportURL(settings: settings) == nil)
+    precondition(data.recordingSource == "0x12")
     let batch = data.scan_batches[0]
     precondition(batch.name == "mixed.log" && batch.data.trace_sha256 == "first")
     let rows = batch.data.transactions
