@@ -20,6 +20,13 @@ wiring = [
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "src/p2_dice/_iokit.c" },
+]
+
 [tool.setuptools.package-data]
 p2_dice = ["console.html", "console.css", "console.js", "console-map.js", "xc70-plan.webp", "parts.json", "macos/*.swift"]
 
