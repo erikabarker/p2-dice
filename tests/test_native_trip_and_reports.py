@@ -12,6 +12,7 @@ import pytest
         ("TripLive", "TripLiveCheck"),
         ("ReportArchive", "ScanReportsCheck"),
         ("RepairArchive", "RepairArchiveCheck"),
+        ("MapFinding", "MapFindingCheck"),
     ],
 )
 def test_native_model(tmp_path: Path, model: str, check: str) -> None:
