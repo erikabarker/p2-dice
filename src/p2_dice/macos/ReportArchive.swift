@@ -44,6 +44,17 @@ struct ReportArchive {
     }
   }
 
+  func electricalTestCount(component: String, note: String) throws -> Int {
+    struct Finding: Decodable { let component, kind, note: String }
+    let records = try FileManager.default.contentsOfDirectory(at: archive, includingPropertiesForKeys: nil)
+    var matches = 0
+    for file in records where file.lastPathComponent.hasPrefix("component-") && file.pathExtension == "json" {
+      let finding = try JSONDecoder().decode(Finding.self, from: Data(contentsOf: file))
+      if finding.component == component && finding.kind == "tested" && finding.note == note { matches += 1 }
+    }
+    return matches
+  }
+
   func reports() throws -> [URL] {
     guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
     return try FileManager.default.contentsOfDirectory(
