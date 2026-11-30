@@ -223,6 +223,12 @@ struct CaseData: Decodable {
       let status: String
       let error, cleanup_error, usb_close_error: String?
       let sources: [Source]
+      struct OxygenPositionRead: Decodable {
+        let source_address, status: String
+        let positions: [String]
+      }
+      let oxygen_positions: [OxygenPositionRead]?
+      let oxygen_positions_error: String?
     }
     let name: String
     let data: Body
@@ -289,6 +295,15 @@ struct CaseData: Decodable {
           "\($0.key): \($0.value.replacingOccurrences(of: "_", with: " "))"
         }
         lines.append("\(row.source_address) · \(signals.joined(separator: ", "))")
+      }
+      if let error = report.oxygen_positions_error {
+        lines.append("Oxygen-sensor positions unavailable · \(error)")
+      }
+      for reading in report.oxygen_positions ?? [] {
+        let result = reading.status == "replied"
+          ? (reading.positions.isEmpty ? "No positions reported" : reading.positions.joined(separator: " · "))
+          : reading.status.replacingOccurrences(of: "_", with: " ")
+        lines.append("\(reading.source_address) · Reported oxygen-sensor positions · \(result)")
       }
     }
     for batch in scan_batches {

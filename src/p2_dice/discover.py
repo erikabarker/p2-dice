@@ -11,6 +11,7 @@ from typing import NotRequired, TypedDict
 
 from p2_dice.engine import _BulkLink, _engine_session, _Session
 from p2_dice.snapshot import _collect, _pids
+from p2_dice.trip_recorder import signal_payload
 
 _SIGNALS = {
     "speed_kph": 0x0D,
@@ -42,12 +43,22 @@ class Query(TypedDict):
     missing_sources: list[str]
 
 
+class OxygenPositionRead(TypedDict):
+    source_address: str
+    advertised: bool
+    status: str
+    positions: list[str]
+    raw_frames: list[str]
+
+
 class Capabilities(TypedDict):
     kind: str
     time: str
     status: str
     sources: list[Source]
     queries: list[Query]
+    oxygen_positions: NotRequired[list[OxygenPositionRead]]
+    oxygen_positions_error: NotRequired[str]
     error: NotRequired[str]
     cleanup_error: NotRequired[str]
     usb_close_error: NotRequired[str]
@@ -89,11 +100,47 @@ def _page(frames: list[bytes], base: int, pending: bool) -> Page:
     return result
 
 
+def _oxygen_positions(
+    session: _Session, channel: int, tag: int, advertised: set[int]
+) -> list[OxygenPositionRead]:
+    frames, pending = _collect(session, channel, tag, b"\x01\x13")
+    results: list[OxygenPositionRead] = []
+    for address in sorted(advertised | {frame[2] for frame in frames} | pending):
+        replies = [frame for frame in frames if frame[2] == address]
+        final = [frame for frame in replies if frame[3:6] != b"\x7f\x01\x78"]
+        status, value, _ = signal_payload(final, 1, 0x13)
+        if address in pending:
+            status, value = "response_pending", None
+        if address not in advertised:
+            status, value = "unexpected_source", None
+        positions = (
+            [
+                f"Bank {bit // 4 + 1}, sensor {bit % 4 + 1}"
+                for bit in range(8)
+                if value[0] & (1 << bit)
+            ]
+            if value is not None
+            else []
+        )
+        results.append(
+            {
+                "source_address": f"0x{address:02X}",
+                "advertised": address in advertised,
+                "status": status,
+                "raw_frames": [frame.hex(" ") for frame in replies],
+                "positions": positions,
+            }
+        )
+    return results
+
+
 def read_capabilities(link: _BulkLink) -> Capabilities:
-    return _discover(_engine_session(link))
+    return _discover(_engine_session(link), read_oxygen_positions=True)
 
 
-def _discover(connection: AbstractContextManager[tuple[_Session, int]]) -> Capabilities:
+def _discover(
+    connection: AbstractContextManager[tuple[_Session, int]], *, read_oxygen_positions: bool = False
+) -> Capabilities:
     report = _report()
     sources: dict[int, Source] = {}
     queried: set[int] = set()
@@ -159,6 +206,21 @@ def _discover(connection: AbstractContextManager[tuple[_Session, int]]) -> Capab
                     raise TimeoutError(
                         "Unresolved support-page response; stopped before the next request"
                     )
+            if read_oxygen_positions:
+                advertised = {
+                    address
+                    for address, source in sources.items()
+                    if "13" in source["pages"]["00"]["supported_pids"]
+                }
+                if advertised:
+                    try:
+                        report["oxygen_positions"] = _oxygen_positions(
+                            session, channel, len(report["queries"]), advertised
+                        )
+                    except (OSError, ValueError) as error:
+                        report["oxygen_positions_error"] = "; ".join(
+                            [str(error), *getattr(error, "__notes__", [])]
+                        )
             collected = True
     except (OSError, ValueError) as error:
         report["cleanup_error" if collected else "error"] = str(error)
