@@ -56,7 +56,8 @@ struct XC70Fuse: Identifiable {
           (6, 15, "Airflow sensor, engine controller and injectors"),
           (7, 10, "Electronic throttle"),
           (8, 10, "A/C compressor, accelerator sensor and electronics-box fan"),
-          (9, 15, "Horn"), (10, 10, "Tailgate wiper"), (11, 20, "Ignition coils"),
+          (9, 15, "Horn"), (10, 10, "Rear window washer pump and relay"),
+          (11, 20, "Ignition coils"),
           (12, 5, "Brake-light switch"), (13, 25, "Windshield wiper motor"),
           (14, 30, "ABS and traction control"),
           (16, 15, "Windshield and optional headlamp washers"),
@@ -92,22 +93,35 @@ struct XC70Fuse: Identifiable {
         ]
       case .rear:
         [
-          (1, 10, "Rear electronics and cargo light"), (2, 10, "Rear fog lamp"),
-          (3, 15, "Brake lamps"), (4, 10, "Reverse lamps"),
+          (1, 10, "Rear electronic module"), (2, 10, "Rear fog lamp"),
+          (3, 15, "Brake-lamp feed to 11D/14 and trailer connector"), (4, 10, "Reverse lamps"),
           (5, 5, "Rear defogger relay and accessories"),
           (6, 10, "Tailgate unlocking"), (7, 15, "Cargo 12 V outlet (option)"),
           (8, 20, "Rear door locking and fuel filler door"), (9, 15, "Trailer battery feed"),
           (10, 10, "CD changer and navigation"), (11, 15, "Accessory electronics module"),
-          (12, 15, "Rear wiper"), (13, 15, "Cargo subwoofer (option)"),
-          (14, 7.5, "Brake lamps"), (15, 20, "Trailer ignition feed"), (17, 7.5, "AWD controller"),
+          (12, 15, "Rear window wiper motor"), (13, 15, "Cargo subwoofer (option)"),
+          (14, 7.5, "Left and right brake lamps"), (15, 20, "Trailer ignition feed"),
+          (17, 7.5, "AWD controller"),
         ]
       }
     return rows.map { Self(panel: panel, number: $0.0, amps: $0.1, circuit: $0.2) }
   }
 
   func matches(_ text: String) -> Bool {
+    let words = text.lowercased().split(whereSeparator: \.isWhitespace)
+    if words.count == 1, let first = words.first, let slot = Int(first) { return number == slot }
+    if let fuseWord = words.firstIndex(of: "fuse"), fuseWord + 1 < words.count,
+      let slot = Int(words[fuseWord + 1].trimmingCharacters(in: CharacterSet(charactersIn: "#"))),
+      slot != number
+    {
+      return false
+    }
+    for word in words where word.hasPrefix("11") && word.contains("/") {
+      if word != Substring(id.lowercased()) { return false }
+    }
     let terms = [
-      id, "fuse \(number)", circuit, panel.rawValue, rainFeed ? "UEM-0080 7/149 54/16" : "",
+      id, "fuse \(number) #\(number)", circuit, panel.rawValue,
+      rainFeed ? "UEM-0080 7/149 54/16" : "",
     ]
     return electricalMatches(text, in: terms)
   }

@@ -101,6 +101,17 @@ struct ElectricalChecks: View {
                 Link("Volvo owner’s manual", destination: manual)
               }
               factory("Fuse panel and rating", page: fuse.drawing)
+              if fuse.id == "11B/10" || fuse.id == "11D/12" {
+                Text(
+                  "Volvo’s wiring drawing separates the rear washer pump (11B/10, 10 A) from the rear wiper motor (11D/12, 15 A)."
+                )
+                factory("Rear wiper and washer circuit", page: 80)
+              }
+              if fuse.id == "11D/1" {
+                Text(
+                  "The owner’s manual groups cargo lighting here. The factory fuse table shows the tailgate cargo lamp on this feed specifically for XC90. Verify the XC70 lamp branch before testing it."
+                )
+              }
               testHistory(fuse.id)
               if fuse.rainFeed {
                 Divider()
@@ -166,14 +177,22 @@ struct ElectricalChecks: View {
   }
 
   @ViewBuilder private func testHistory(_ component: String) -> some View {
-    let notes = store.data?.component_cases?[component]?.observations ?? []
+    let notes = store.data?.component_cases?[component]?.observations
     VStack(alignment: .leading, spacing: 6) {
       Text("Checks on this car · " + component).font(.headline)
-      if notes.isEmpty {
-        Text("Untested in this case. A missing module reply cannot identify a blown fuse.")
+      if let notes {
+        if !notes.contains(where: {
+          $0.contains(" · Test result · ") || $0.contains(" · Measurement · ")
+        }) {
+          Text(
+            "No physical test result recorded. A missing module reply cannot identify a blown fuse."
+          )
           .font(.callout).foregroundStyle(.secondary)
+        }
+        ForEach(Array(notes.enumerated()), id: \.offset) { _, text in Text(text).font(.callout) }
+      } else {
+        Text("Case findings unavailable for this designation.").foregroundStyle(.secondary)
       }
-      ForEach(Array(notes.enumerated()), id: \.offset) { _, text in Text(text).font(.callout) }
       Button("Record a test result…") {
         note = ""
         testTarget = component
