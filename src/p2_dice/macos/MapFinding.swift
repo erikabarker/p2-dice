@@ -2,11 +2,12 @@ import CoreGraphics
 import Foundation
 
 enum FindingRegion: String, Decodable {
-  case engineBay, dashboard, leftFrontDoor, rightFrontDoor, cabin, rearDriveline, cargo, front, rear
+  case engineBay, windshield, dashboard, leftFrontDoor, rightFrontDoor, cabin, rearDriveline, cargo, front, rear
 
   var bounds: CGRect {
     switch self {
     case .engineBay: CGRect(x: 0.04, y: 0.13, width: 0.18, height: 0.74)
+    case .windshield: CGRect(x: 0.22, y: 0.17, width: 0.11, height: 0.66)
     case .dashboard: CGRect(x: 0.25, y: 0.17, width: 0.10, height: 0.66)
     case .leftFrontDoor: CGRect(x: 0.37, y: 0.72, width: 0.17, height: 0.17)
     case .rightFrontDoor: CGRect(x: 0.37, y: 0.11, width: 0.17, height: 0.17)
@@ -24,7 +25,15 @@ struct MapFinding: Decodable, Identifiable {
   let region: String
   let hypotheses: [Hypothesis]
   let sources: [Source]
-  let component: String?
+  let component, electricalSearch, evidenceType: String?
+
+  var evidenceLabel: String {
+    switch evidenceType {
+    case "shopReport": "Shop report"
+    case "ownerReport": "Owner report"
+    default: "Observation"
+    }
+  }
 
   struct Hypothesis: Decodable {
     let title, basis: String
@@ -37,7 +46,7 @@ struct MapFinding: Decodable, Identifiable {
     func previewURL(in directory: URL) -> URL? {
       let base = directory.standardizedFileURL.resolvingSymlinksInPath()
       let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-      let types = ["jpg", "jpeg", "png", "heic", "pdf", "md", "txt", "csv"]
+      let types = ["jpg", "jpeg", "png", "heic", "pdf", "md", "txt", "csv", "json"]
       guard !path.hasPrefix("/"), file.pathComponents.starts(with: base.pathComponents),
         types.contains(file.pathExtension.lowercased()),
         (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
