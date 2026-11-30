@@ -19,6 +19,7 @@ def test_native_overview_decodes_mixed_batches_and_individual_imports(tmp_path: 
             str(source / "TripLive.swift"),
             str(source / "CaseData.swift"),
             str(source / "ReportArchive.swift"),
+            str(source / "ElectricalReference.swift"),
             str(source / "ModuleScanResults.swift"),
             str(source / "DriveOverview.swift"),
             str(Path(__file__).parent / "macos/ScanOverviewCheck.swift"),

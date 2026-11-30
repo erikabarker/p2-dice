@@ -50,6 +50,16 @@ extension CaseData {
       .max { $0.0 < $1.0 }?.1 ?? trips.last
   }
 
+  func recordingSource(afterDiscovery name: String?) -> String? {
+    guard let name else { return recordingSource }
+    guard let discovery = discoveries.first(where: { $0.name == name }) else { return nil }
+    if discovery.data.sources.isEmpty { return recordingSource }
+    let candidates = discovery.data.sources.filter { source in
+      ["speed_kph", "rpm", "maf_gps"].allSatisfy { source.signals[$0] == "advertised" }
+    }
+    return candidates.count == 1 ? candidates.first?.source_address : nil
+  }
+
   var recordingSource: String? {
     for evidence in sensor_evidence ?? [] {
       let measured = evidence.readings.filter { $0.status == "replied" && $0.value != nil }

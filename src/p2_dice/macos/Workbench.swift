@@ -1,6 +1,9 @@
 import AppKit
 import PDFKit
+import QuickLook
 import SwiftUI
+
+private struct SignalReportSettings: Decodable { let signal_report: String? }
 
 private typealias ViewState<Value> = SwiftUI.State<Value>
 
@@ -55,6 +58,8 @@ struct Workbench: View {
   @ViewState private var electricalChecks = false
   @ViewState private var electricalSearch = ""
   @ViewState private var driveReport: URL?
+  @ViewState private var signalReport: URL?
+  @ViewState private var signalPreview: URL?
   @ViewState private var mapRevision = 0
   @ViewState private var previousScan: Date?
   @ViewState private var previousEmissions: String?
@@ -143,7 +148,7 @@ struct Workbench: View {
             }
           }.disabled(store.busy)
           if store.parkedBridge != nil {
-            Button("Recover interrupted scan") { store.run("parked-collect") }.disabled(store.busy)
+            Button("Recover interrupted scan") { beginScan(collect: true) }.disabled(store.busy)
           }
           Button("Check supported signals…") { probe = true }.disabled(store.busy)
           Toggle("Read emissions on connection", isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })).disabled(store.busy)
@@ -292,6 +297,7 @@ struct Workbench: View {
       }
       }
     }
+    .quickLookPreview($signalPreview)
     .sheet(isPresented: $electricalChecks) {
       ElectricalChecks(store: store, initialSearch: electricalSearch)
     }
@@ -323,18 +329,7 @@ struct Workbench: View {
     .sheet(isPresented: $reports) { ScanReports(settings: { try store.resourcePath("case-path") }) }
     .alert("Scan your parked car?", isPresented: $controllerRead) {
       Button("Cancel", role: .cancel) {}
-      Button("Start scan") {
-        previousScan = store.lastControllerRead?.started_at
-        previousEmissions = store.data?.last_parked_session?.time
-        scanFeedback = ""
-        scanStarted = true
-        if store.parkedBridge != nil { store.run("parked-controller-read") }
-        else { store.beginSession() }
-        if !store.busy {
-          scanStarted = false
-          scanFeedback = "Scan did not start. Check the DiCE connection."
-        }
-      }
+      Button("Start scan") { beginScan() }
     } message: {
       Text(store.parkedBridge != nil
         ? "Turn the key to II and leave the engine off. The reader will save each controller’s reply."
@@ -354,13 +349,18 @@ struct Workbench: View {
         reloadShopHistory()
       }
       if let path = try? store.resourcePath("case-path") {
-        driveReport = data?.lastDrive?.reportURL(settings: URL(fileURLWithPath: path))
+        let settings = URL(fileURLWithPath: path)
+        driveReport = data?.lastDrive?.reportURL(settings: settings)
+        let metadata = (try? Data(contentsOf: settings)).flatMap { try? JSONDecoder().decode(SignalReportSettings.self, from: $0) }
+        signalReport = metadata?.signal_report.flatMap {
+          MapFinding.Source(title: "Unresolved readings", path: $0).previewURL(in: settings.deletingLastPathComponent())
+        }
       }
     }
     .onChange(of: store.busy) { _, busy in
       guard scanStarted && !busy else { return }
       scanStarted = false
-      if let date = store.lastControllerRead?.started_at, date != previousScan {
+      if let date = store.lastControllerRead?.started_at, date != previousScan || store.returnedScan == date {
         reloadShopHistory()
         scanResults = true
       } else if let time = store.data?.last_parked_session?.time, time != previousEmissions {
@@ -393,7 +393,20 @@ struct Workbench: View {
     .sheet(isPresented: $scanResults) {
       if let data = store.data {
         ModuleScanResults(data: data, reports: shopReports, reportError: shopReportError,
-                          lastControllerRead: store.lastControllerRead)
+                          lastControllerRead: store.lastControllerRead,
+                          recordDrive: postScanRecordingSource.map { source in
+                            {
+                              guard postScanRecordingSource == source else { return "Recorder did not start. Check the DiCE connection." }
+                              store.startTrip(source, profile: .combined)
+                              guard store.tripActive else {
+                                return store.liveTrip.state.hasPrefix("Could not start") ? store.liveTrip.state
+                                  : "Recorder did not start. Check the DiCE connection."
+                              }
+                              scanResults = false
+                              mode = "Overview"
+                              return nil
+                            }
+                          })
       }
     }
     .sheet(isPresented: $symptomEntry) {
@@ -417,6 +430,26 @@ struct Workbench: View {
       }.padding(20).frame(width: 420)
     }
   }
+  private func beginScan(collect: Bool = false) {
+    previousScan = store.lastControllerRead?.started_at
+    previousEmissions = store.data?.last_parked_session?.time
+    scanFeedback = ""
+    scanStarted = true
+    if collect || store.parkedBridge != nil { store.run(collect ? "parked-collect" : "parked-controller-read") }
+    else { store.beginSession() }
+    if !store.busy {
+      scanStarted = false
+      scanFeedback = "Scan did not start. Check the DiCE connection."
+    }
+  }
+
+  private var postScanRecordingSource: String? {
+    guard !store.busy, !store.tripActive, store.adapters == 1, store.recognizedVehicle != .differentVehicle,
+      let read = store.lastControllerRead, read.started_at == store.returnedAdapterForScan,
+      let source = store.data?.recordingSource(afterDiscovery: store.returnedDiscovery), store.tripSources.contains(source) else { return nil }
+    return source
+  }
+
   private var canScan: Bool {
     !store.busy && !store.tripActive && store.recognizedVehicle != .differentVehicle
       && (store.adapters == 1 || store.parkedBridge != nil) && (store.adapters ?? 0) <= 1
@@ -513,6 +546,7 @@ struct Workbench: View {
         HStack {
           Button("Ask about my car…") { agent = true }
           Button("Electrical checks") { openElectrical("") }
+          if let signalReport { Button("Unresolved readings") { signalPreview = signalReport } }
           Button("Repair history") { repairs = true }
           Spacer()
           if driveReport != nil || (store.data?.trips.count ?? 0) > 1 {
