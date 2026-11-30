@@ -192,6 +192,8 @@ enum ShopCodeStatus: String {
     guard let read else { return .unchecked }
     let day = DateFormatter()
     day.locale = Locale(identifier: "en_US_POSIX")
+    // A date-only report has no local time or zone. Wait until that day has ended everywhere.
+    day.timeZone = TimeZone(secondsFromGMT: -12 * 3600)
     day.dateFormat = "yyyy-MM-dd"
     day.isLenient = false
     if entry.date.range(of: #"^\d{4}-\d{2}-\d{2}T"#, options: .regularExpression) != nil,

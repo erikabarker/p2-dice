@@ -105,6 +105,10 @@ struct ScanOverviewCheck {
     precondition(check("ECM", code: "ECM-1234", date: "2002-01-01", read: later) == .noNewerRead)
     precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: later) == .noNewerRead)
     precondition(check("ECM", code: "ECM-1234", date: "08:00:00.000Z", read: later) == .noNewerRead)
+    let nearMidnight = ParkedControllerRead(started_at: try Date("2000-04-03T00:30:00Z", strategy: .iso8601),
+      operations: later.operations, replies: later.replies)
+    precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: nearMidnight) == .noNewerRead)
+    precondition(check("ECM", code: "ECM-1234", date: "2000-04-02T20:00:00Z", read: nearMidnight) == .present)
     precondition(check("UEM", code: "UEM-9999", read: later) == .unchecked)
     precondition(check("CCM", code: "CCM-AAAA", read: later) == .unchecked)
     precondition(check("CEM", code: "CEM-1000", read: later) == .identity)
