@@ -11,6 +11,8 @@ struct ElectricalChecks: View {
   @Field private var sheet: SheetPage?
   @Field private var testTarget: String?
   @Field private var note = ""
+  @Field private var saving: ElectricalTestDraft?
+  @Field private var saveError: String?
 
   init(store: CaseStore, initialSearch: String = "") {
     self.store = store
@@ -109,11 +111,15 @@ struct ElectricalChecks: View {
               }
               if fuse.id == "11D/1" {
                 Text(
-                  "The owner’s manual groups cargo lighting here. The factory fuse table shows the tailgate cargo lamp on this feed specifically for XC90. Verify the XC70 lamp branch before testing it."
+                  "The owner’s manual groups cargo lighting here. The factory fuse table shows the tailgate cargo lamp on this feed specifically for XC90. The XC70 cargo lamp is on the upper electronic module’s 11C/28 circuit."
                 )
               }
               testHistory(fuse.id)
               if fuse.rainFeed {
+                Text(
+                  "The upper electronic module also supplies the cargo lamp (10/25) and both vanity mirrors (10/114 and 10/115)."
+                )
+                factory("Cargo and vanity lighting · V70/XC70", page: 69)
                 Divider()
                 Text("Rain-sensor connection").font(.headline)
                 Text(
@@ -148,20 +154,42 @@ struct ElectricalChecks: View {
       VStack(alignment: .leading, spacing: 12) {
         Text("Record test · " + (testTarget ?? "")).font(.headline)
         TextField("What did you test? Include the result and units.", text: $note, axis: .vertical)
-          .lineLimit(2...5).textFieldStyle(.roundedBorder)
+          .lineLimit(2...5).textFieldStyle(.roundedBorder).disabled(saving != nil)
+        if let saveError { Text(saveError).foregroundStyle(.orange) }
         HStack {
-          Button("Cancel") { testTarget = nil }.keyboardShortcut(.cancelAction)
+          Button("Cancel") { testTarget = nil }.keyboardShortcut(.cancelAction).disabled(
+            saving != nil)
           Button("Save to car history") {
-            guard let testTarget else { return }
-            store.run(
-              "native-component",
-              [testTarget, "tested", note.trimmingCharacters(in: .whitespacesAndNewlines)])
-            self.testTarget = nil
+            guard let testTarget,
+              let observations = store.data?.component_cases?[testTarget]?.observations
+            else { return }
+            let draft = ElectricalTestDraft(
+              target: testTarget, note: note, observations: observations)
+            saving = draft
+            saveError = nil
+            store.run("native-component", [testTarget, "tested", draft.note])
+            if !store.busy { finishSave() }
           }.disabled(
-            store.busy
+            store.busy || saving != nil
               || !(1...600).contains(note.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
       }.padding().frame(width: 410)
+        .interactiveDismissDisabled(saving != nil)
+        .onChange(of: store.busy) { _, busy in if !busy { finishSave() } }
+    }
+  }
+
+  private func finishSave() {
+    guard let draft = saving else { return }
+    saving = nil
+    if let observations = store.data?.component_cases?[draft.target]?.observations,
+      draft.confirmed(in: observations)
+    {
+      testTarget = nil
+      note = ""
+    } else {
+      saveError =
+        "Save could not be confirmed. Your note is still here. Check the Activity log before retrying."
     }
   }
 
@@ -195,10 +223,11 @@ struct ElectricalChecks: View {
       }
       Button("Record a test result…") {
         note = ""
+        saveError = nil
         testTarget = component
       }
       .disabled(
-        store.busy || !(store.data?.wiring?.components?.contains { $0.id == component } ?? false))
+        store.busy || notes == nil)
     }
   }
 }

@@ -82,10 +82,10 @@ struct XC70Fuse: Identifiable {
           (24, 10, "D1 relay, climate, driver's seat and instrument display"),
           (25, 10, "Ignition switch, starter relay, engine controller and SRS"),
           (26, 30, "Cabin blower"),
-          (28, 10, "Upper electronic module, rain sensor and courtesy lights"),
+          (28, 10, "Upper electronic module, rain sensor, cargo and vanity lights"),
           (30, 7.5, "Left parking lights"),
           (31, 7.5, "Right parking lights and license plate lights"),
-          (32, 10, "Central electronics, glovebox, vanity and courtesy lights"),
+          (32, 10, "Central electronics, glovebox and courtesy lights"),
           (33, 15, "Fuel pump"),
           (34, 15, "Moonroof"), (35, 25, "Left mirror, power windows and locking"),
           (36, 25, "Right mirror, power windows and locking"), (37, 30, "Rear power windows"),
@@ -99,7 +99,7 @@ struct XC70Fuse: Identifiable {
           (6, 10, "Tailgate unlocking"), (7, 15, "Cargo 12 V outlet (option)"),
           (8, 20, "Rear door locking and fuel filler door"), (9, 15, "Trailer battery feed"),
           (10, 10, "CD changer and navigation"), (11, 15, "Accessory electronics module"),
-          (12, 15, "Rear window wiper motor"), (13, 15, "Cargo subwoofer (option)"),
+          (12, 15, "Tailgate rear window wiper motor"), (13, 15, "Cargo subwoofer (option)"),
           (14, 7.5, "Left and right brake lamps"), (15, 20, "Trailer ignition feed"),
           (17, 7.5, "AWD controller"),
         ]
@@ -150,5 +150,21 @@ func electricalMatches(_ query: String, in fields: [String]) -> Bool {
   let text = fields.joined(separator: " ")
   return query.split(whereSeparator: \.isWhitespace).allSatisfy {
     text.localizedCaseInsensitiveContains(String($0))
+  }
+}
+
+struct ElectricalTestDraft {
+  let target, note: String
+  private let previousMatches: Int
+
+  init(target: String, note: String, observations: [String]) {
+    self.target = target
+    self.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    let suffix = " · Test result · " + self.note
+    previousMatches = observations.filter { $0.hasSuffix(suffix) }.count
+  }
+
+  func confirmed(in observations: [String]) -> Bool {
+    observations.filter { $0.hasSuffix(" · Test result · " + note) }.count > previousMatches
   }
 }
