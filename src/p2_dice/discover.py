@@ -58,6 +58,7 @@ class Capabilities(TypedDict):
     sources: list[Source]
     queries: list[Query]
     oxygen_positions: NotRequired[list[OxygenPositionRead]]
+    oxygen_positions_error: NotRequired[str]
     error: NotRequired[str]
     cleanup_error: NotRequired[str]
     usb_close_error: NotRequired[str]
@@ -212,9 +213,14 @@ def _discover(
                     if "13" in source["pages"]["00"]["supported_pids"]
                 }
                 if advertised:
-                    report["oxygen_positions"] = _oxygen_positions(
-                        session, channel, len(report["queries"]), advertised
-                    )
+                    try:
+                        report["oxygen_positions"] = _oxygen_positions(
+                            session, channel, len(report["queries"]), advertised
+                        )
+                    except (OSError, ValueError) as error:
+                        report["oxygen_positions_error"] = "; ".join(
+                            [str(error), *getattr(error, "__notes__", [])]
+                        )
             collected = True
     except (OSError, ValueError) as error:
         report["cleanup_error" if collected else "error"] = str(error)

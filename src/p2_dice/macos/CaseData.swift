@@ -228,6 +228,7 @@ struct CaseData: Decodable {
         let positions: [String]
       }
       let oxygen_positions: [OxygenPositionRead]?
+      let oxygen_positions_error: String?
     }
     let name: String
     let data: Body
@@ -294,6 +295,9 @@ struct CaseData: Decodable {
           "\($0.key): \($0.value.replacingOccurrences(of: "_", with: " "))"
         }
         lines.append("\(row.source_address) · \(signals.joined(separator: ", "))")
+      }
+      if let error = report.oxygen_positions_error {
+        lines.append("Oxygen-sensor positions unavailable · \(error)")
       }
       for reading in report.oxygen_positions ?? [] {
         let result = reading.status == "replied"
