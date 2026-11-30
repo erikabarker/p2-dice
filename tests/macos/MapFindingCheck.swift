@@ -28,7 +28,9 @@ import Foundation
     do {
       _ = try MapFinding.load(in: caseDirectory)
       preconditionFailure("Expected duplicate finding identifiers to be rejected")
-    } catch DecodingError.dataCorrupted { }
+    } catch let error as CocoaError where error.code == .fileReadCorruptFile {
+      precondition(error.localizedDescription.contains("sample"))
+    }
 
     let inside = caseDirectory.appendingPathComponent("note.md")
     let outside = temp.appendingPathComponent("other.md")

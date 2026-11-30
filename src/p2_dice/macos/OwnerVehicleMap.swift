@@ -192,6 +192,10 @@ struct OwnerVehicleMap: View {
       inspections = []
       loadError = "Saved map findings could not be opened. " + error.localizedDescription
     }
+    if case .inspection(let openFinding) = detail, !inspections.contains(openFinding) {
+      preview = nil
+      detail = nil
+    }
   }
 
   private func choices(_ options: [MapFocus]) -> some View {

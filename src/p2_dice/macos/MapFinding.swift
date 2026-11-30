@@ -20,7 +20,7 @@ enum FindingRegion: String, Decodable {
   }
 }
 
-struct MapFinding: Decodable, Identifiable {
+struct MapFinding: Decodable, Equatable, Identifiable {
   let id, title, location, observation, observedOn, nextCheck: String
   let region: String
   let hypotheses: [Hypothesis]
@@ -35,12 +35,12 @@ struct MapFinding: Decodable, Identifiable {
     }
   }
 
-  struct Hypothesis: Decodable {
+  struct Hypothesis: Decodable, Equatable {
     let title, basis: String
     let likelihood: String?
   }
 
-  struct Source: Decodable {
+  struct Source: Decodable, Equatable {
     let title, path: String
 
     func previewURL(in directory: URL) -> URL? {
@@ -62,8 +62,11 @@ struct MapFinding: Decodable, Identifiable {
     else { throw CocoaError(.fileReadNoPermission) }
     do {
       let findings = try JSONDecoder().decode([MapFinding].self, from: Data(contentsOf: file))
-      guard Set(findings.map(\.id)).count == findings.count else {
-        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Duplicate inspection identifier."))
+      var ids = Set<String>()
+      if let duplicate = findings.first(where: { !ids.insert($0.id).inserted }) {
+        throw CocoaError(.fileReadCorruptFile, userInfo: [
+          NSLocalizedDescriptionKey: "Two findings use the same identifier “" + duplicate.id + "”."
+        ])
       }
       return findings
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
