@@ -4,7 +4,7 @@ struct TripView: View {
   @ObservedObject var store: CaseStore
   private typealias LocalState<T> = SwiftUI.State<T>
   @LocalState private var source = ""
-  @LocalState private var profile = TripProfile.road
+  @LocalState private var profile = TripProfile.combined
   @LocalState private var fuelFolder: URL?
   @AppStorage("TripMetricUnits") private var metric = false
   private var data: CaseData? { store.data }
@@ -189,48 +189,56 @@ struct TripView: View {
         recorder
         Divider()
         if let data {
-          if data.trips.isEmpty && data.fills.isEmpty {
-            Label(
-              "No trip recordings or completed fuel-fill intervals in this case.",
-              systemImage: "road.lanes"
-            )
-            .foregroundStyle(.secondary)
-          }
-          ForEach(Array(data.trips.enumerated()), id: \.offset) { _, trip in
-            let summary = trip.summary
-            GroupBox {
-              VStack(alignment: .leading, spacing: 5) {
-                Text(trip.name).font(.headline)
-                Text(
-                  summary.us_mpg.map {
-                    $0.formatted(.number.precision(.fractionLength(1))) + " US MPG"
-                  } ?? "Trip MPG unavailable"
-                )
-                .font(.title3.bold()).foregroundStyle(.cyan)
-                Text("Observed distance  \(summary.distance_km.formatted()) km")
-                Text(
-                  "Speed coverage  \(summary.covered_s.formatted()) s   ·   Fuel coverage  \(summary.fuel_covered_s.formatted()) s"
-                )
-                if summary.skipped_s > 0 {
-                  Text("Excluded gaps  \(summary.skipped_s.formatted()) s")
-                }
-                TripSpeedBands(summary: summary)
-                if summary.recording_incomplete {
-                  Text("Recording interrupted").foregroundStyle(.orange)
-                }
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-          }
-          if !data.fills.isEmpty {
-            Text("Full-to-full intervals").font(.headline)
-            ForEach(Array(data.fills.enumerated()), id: \.offset) { _, fill in
-              Text(
-                "\(fill.start_mi.formatted())–\(fill.end_mi.formatted()) mi  ·  \(fill.us_gallons.formatted()) US gal  ·  \(fill.us_mpg.formatted(.number.precision(.fractionLength(1)))) US MPG"
-              )
-            }
-          }
+          TripArchive(data: data)
         }
       }.frame(maxWidth: .infinity, alignment: .leading).padding().textSelection(.enabled)
     }
+  }
+}
+
+struct TripArchive: View {
+  let data: CaseData
+  var selected: CaseData.Trip? = nil
+  @AppStorage("TripMetricUnits") private var metric = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if data.trips.isEmpty && data.fills.isEmpty {
+        Text("No saved drives yet.").foregroundStyle(.secondary)
+      }
+      ForEach(Array((selected.map { [$0] } ?? Array(data.trips.reversed())).enumerated()), id: \.offset) { _, trip in
+        let summary = trip.summary
+        GroupBox {
+          VStack(alignment: .leading, spacing: 7) {
+            Text(trip.title).font(.headline)
+            if summary.covered_s > 0 {
+              let distance = metric ? summary.distance_km : summary.distance_km / 1.609344
+              Text("\(distance.formatted(.number.precision(.fractionLength(1)))) \(metric ? "km" : "mi") recorded")
+            }
+            if summary.recording_incomplete { Text("Partial recording").foregroundStyle(.secondary) }
+            if let mpg = summary.us_mpg {
+              Text("\(mpg.formatted(.number.precision(.fractionLength(1)))) US MPG")
+            }
+            DisclosureGroup("Recording details") {
+              VStack(alignment: .leading, spacing: 5) {
+                Text(trip.name).textSelection(.enabled)
+                Text("Speed coverage  \(summary.covered_s.formatted()) s   ·   Fuel coverage  \(summary.fuel_covered_s.formatted()) s")
+                if summary.us_mpg == nil { Text("Trip MPG unavailable") }
+                if summary.skipped_s > 0 { Text("Excluded gaps  \(summary.skipped_s.formatted()) s") }
+                TripSpeedBands(summary: summary)
+              }.font(.callout)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+      if selected == nil && !data.fills.isEmpty {
+        Text("Between fill-ups").font(.headline)
+        ForEach(Array(data.fills.enumerated()), id: \.offset) { _, fill in
+          Text(
+            "\(fill.start_mi.formatted())–\(fill.end_mi.formatted()) mi  ·  \(fill.us_gallons.formatted()) US gal  ·  \(fill.us_mpg.formatted(.number.precision(.fractionLength(1)))) US MPG"
+          )
+        }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }

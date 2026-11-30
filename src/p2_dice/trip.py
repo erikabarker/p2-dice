@@ -85,6 +85,7 @@ def trip_efficiency(
     distance = fuel = covered = fuel_covered = idle = idle_fuel = skipped = 0.0
     paired_km = 0.0
     fuel_complete = idle_fuel_complete = True
+    started_at = None
     support_seen = False
     terminal = False
     gaps = samples = 0
@@ -112,6 +113,8 @@ def trip_efficiency(
                 raise ValueError(f"line {reader.line_num}: wrong number of fields")
             if terminal:
                 raise ValueError("rows after terminal recording status")
+            if started_at is None and row.get("timestamp_utc"):
+                started_at = row["timestamp_utc"]
             status = row.get("status", "")
             if "status" in names and status not in {
                 "ok",
@@ -234,6 +237,7 @@ def trip_efficiency(
     if not all(math.isfinite(v) for v in (covered, skipped, distance, fuel, mpg or 0)):
         raise ValueError("samples exceed numerical range")
     return {
+        **({"started_at": started_at} if started_at is not None else {}),
         "samples": samples,
         "max_gap_s": max_gap_s,
         "gap_count": gaps,

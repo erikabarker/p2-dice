@@ -96,6 +96,7 @@ struct CaseData: Decodable {
     let name: String
     let summary: Summary
     struct Summary: Decodable {
+      let started_at: String?
       let us_mpg: Double?
       let distance_km, covered_s, fuel_covered_s, skipped_s: Double
       let recording_incomplete: Bool
@@ -375,6 +376,11 @@ final class CaseStore: ObservableObject {
     var sources = Set(data.discoveries.flatMap {
       $0.data.sources.filter { $0.signals.values.contains("advertised") }.map(\.source_address)
     })
+    for report in data.sensor_evidence ?? [] {
+      for reading in report.readings where reading.status == "replied" && reading.value != nil {
+        sources.insert(reading.source)
+      }
+    }
     for entry in data.sessions {
       for section in [entry.data.stored, entry.data.pending, entry.data.readiness] {
         for response in section.responses ?? [] where response.status == "replied" {

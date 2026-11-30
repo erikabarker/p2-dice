@@ -20,6 +20,7 @@ def test_native_overview_decodes_mixed_batches_and_individual_imports(tmp_path: 
             str(source / "CaseData.swift"),
             str(source / "ReportArchive.swift"),
             str(source / "ModuleScanResults.swift"),
+            str(source / "DriveOverview.swift"),
             str(Path(__file__).parent / "macos/ScanOverviewCheck.swift"),
             "-o",
             str(binary),
@@ -62,6 +63,31 @@ def test_native_overview_decodes_mixed_batches_and_individual_imports(tmp_path: 
             {"name": "empty.log", "data": {"transactions": []}},
         ],
     }
-    path = tmp_path / "case.json"
+    newest = "trip-20010102T120000012345Z-sample.csv.partial"
+    summary = dict(
+        distance_km=1, covered_s=60, fuel_covered_s=0, skipped_s=0, recording_incomplete=True
+    )
+    case["trips"] = [
+        {"name": name, "summary": summary}
+        for name in [newest, "trip-19991231T123455000000Z-sample.csv", "legacy.csv"]
+    ]
+    case["trips"][2]["summary"] = {**summary, "started_at": "2002-01-02T12:00:00Z"}
+    signals = dict(speed_kph="advertised", rpm="advertised", maf_gps="advertised")
+    case["discoveries"] = [
+        {
+            "name": "test",
+            "data": {
+                "status": "partial",
+                "sources": [
+                    {"source_address": "0x12", "signals": signals},
+                    {"source_address": "0x23", "signals": {"speed_kph": "advertised"}},
+                ],
+            },
+        }
+    ]
+    case["drive_reports"] = {newest: "findings.pdf", "legacy.csv": "../outside.pdf"}
+    directory = tmp_path / "case"
+    directory.mkdir()
+    path = directory / "case.json"
     path.write_text(json.dumps(case))
     subprocess.run([binary, path], check=True)
