@@ -15,14 +15,14 @@ import Foundation
     precondition(fuses.filter { $0.matches("fuse 11") }.allSatisfy { $0.number == 11 })
     precondition(fuses.filter { $0.matches("fuse 11") }.count == 3)
     precondition(fuses.filter { $0.matches("11C/2") }.map(\.id) == ["11C/2"])
-    for query in ["cargo light", "vanity"] {
+    for query in ["cargo light", "cargo lamp", "cargo lighting", "vanity", "vanity mirror", "10/114"] {
       precondition(fuses.filter { $0.matches(query) }.map(\.id) == ["11C/28"])
     }
-    let original = ["2020-01-01 09:00 UTC · Test result · 0.1 Ω"]
-    let draft = ElectricalTestDraft(target: "11C/28", note: " 0.1 Ω ", observations: original)
-    precondition(!draft.confirmed(in: original))
-    precondition(!draft.confirmed(in: original + ["2020-01-01 09:01 UTC · Observation · 0.1 Ω"]))
-    precondition(draft.confirmed(in: original + ["2020-01-01 09:01 UTC · Test result · 0.1 Ω"]))
+    let archive = try ReportArchive(settings: CommandLine.arguments[1])
+    if CommandLine.arguments.contains("--test-archive") {
+      let count = try archive.electricalTestCount(component: "11C/28", note: "0.1 Ω")
+      precondition(count == 2)
+    }
     let reports = try ReportArchive(settings: CommandLine.arguments[1]).shopReports()
     let history = ElectricalHistory.rows(reports)
     for report in reports {

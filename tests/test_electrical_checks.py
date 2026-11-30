@@ -38,5 +38,13 @@ def test_fuse_lookup_and_dated_shop_codes(tmp_path: Path) -> None:
         ],
         check=True,
     )
-    result = subprocess.run([binary, settings], check=True, capture_output=True, text=True)
+    for index, (component, kind) in enumerate(
+        [("11C/28", "tested"), ("11C/28", "tested"), ("11C/28", "observed"), ("54/16", "tested")]
+    ):
+        (tmp_path / f"component-{index}.json").write_text(
+            json.dumps({"component": component, "kind": kind, "note": "0.1 Ω"})
+        )
+    result = subprocess.run(
+        [binary, settings, "--test-archive"], check=True, capture_output=True, text=True
+    )
     assert "71 fuse references; 1 dated shop-code entries" in result.stdout

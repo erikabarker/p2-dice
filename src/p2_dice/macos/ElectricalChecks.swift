@@ -12,7 +12,9 @@ struct ElectricalChecks: View {
   @Field private var testTarget: String?
   @Field private var note = ""
   @Field private var saving: ElectricalTestDraft?
+  @Field private var priorAttempt: ElectricalTestDraft?
   @Field private var saveError: String?
+  @Field private var saveNotice: String?
 
   init(store: CaseStore, initialSearch: String = "") {
     self.store = store
@@ -40,6 +42,7 @@ struct ElectricalChecks: View {
       }
       TextField("Find a circuit, fuse number, sensor or fault code", text: $query)
         .textFieldStyle(.roundedBorder)
+      if let saveNotice { Text(saveNotice).foregroundStyle(.secondary) }
       if let archiveError { Text(archiveError).foregroundStyle(.orange) }
       HSplitView {
         List(selection: Binding(get: { selected }, set: { selectedID = $0 })) {
@@ -160,37 +163,55 @@ struct ElectricalChecks: View {
           Button("Cancel") { testTarget = nil }.keyboardShortcut(.cancelAction).disabled(
             saving != nil)
           Button("Save to car history") {
-            guard let testTarget,
-              let observations = store.data?.component_cases?[testTarget]?.observations
-            else { return }
-            let draft = ElectricalTestDraft(
-              target: testTarget, note: note, observations: observations)
-            saving = draft
-            saveError = nil
-            store.run("native-component", [testTarget, "tested", draft.note])
-            if !store.busy { finishSave() }
+            guard let testTarget else { return }
+            let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+              let archive = try ReportArchive(settings: store.resourcePath("case-path"))
+              let count = try archive.electricalTestCount(component: testTarget, note: text)
+              if let previous = priorAttempt, previous.target == testTarget, previous.note == text,
+                count > previous.previousMatches {
+                closeSavedTest()
+                return
+              }
+              let draft = ElectricalTestDraft(target: testTarget, note: text, previousMatches: count)
+              saving = draft
+              priorAttempt = draft
+              saveError = nil
+              store.run("native-component", [testTarget, "tested", text])
+              if !store.busy { finishSave() }
+            } catch {
+              saveError = "Could not read the test archive. " + error.localizedDescription
+            }
           }.disabled(
             store.busy || saving != nil
               || !(1...600).contains(note.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
       }.padding().frame(width: 410)
         .interactiveDismissDisabled(saving != nil)
-        .onChange(of: store.busy) { _, busy in if !busy { finishSave() } }
+        .onReceive(store.$busy) { busy in if !busy { finishSave() } }
     }
   }
 
   private func finishSave() {
     guard let draft = saving else { return }
     saving = nil
-    if let observations = store.data?.component_cases?[draft.target]?.observations,
-      draft.confirmed(in: observations)
-    {
-      testTarget = nil
-      note = ""
-    } else {
-      saveError =
-        "Save could not be confirmed. Your note is still here. Check the Activity log before retrying."
+    do {
+      let archive = try ReportArchive(settings: store.resourcePath("case-path"))
+      if try archive.electricalTestCount(component: draft.target, note: draft.note) > draft.previousMatches {
+        closeSavedTest()
+      } else {
+        saveError = store.events.last ?? "No test result was saved. You can retry."
+      }
+    } catch {
+      saveError = "The test archive could not be checked. " + error.localizedDescription
     }
+  }
+
+  private func closeSavedTest() {
+    saveNotice = "Test result saved to car history."
+    testTarget = nil
+    note = ""
+    priorAttempt = nil
   }
 
   @ViewBuilder private func factory(_ label: String, page: Int) -> some View {
@@ -223,7 +244,9 @@ struct ElectricalChecks: View {
       }
       Button("Record a test result…") {
         note = ""
+        priorAttempt = nil
         saveError = nil
+        saveNotice = nil
         testTarget = component
       }
       .disabled(

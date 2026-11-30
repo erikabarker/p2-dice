@@ -119,9 +119,10 @@ struct XC70Fuse: Identifiable {
     for word in words where word.hasPrefix("11") && word.contains("/") {
       if word != Substring(id.lowercased()) { return false }
     }
+    let cargoLamp = words.contains("cargo") && words.contains { $0.hasPrefix("lamp") || $0.hasPrefix("light") }
     let terms = [
-      id, "fuse \(number) #\(number)", circuit, panel.rawValue,
-      rainFeed ? "UEM-0080 7/149 54/16" : "",
+      id, "fuse \(number) #\(number)", circuit, cargoLamp ? "" : panel.rawValue,
+      rainFeed ? "UEM-0080 7/149 54/16 cargo lamp lighting vanity mirrors 10/25 10/114 10/115" : "",
     ]
     return electricalMatches(text, in: terms)
   }
@@ -155,16 +156,5 @@ func electricalMatches(_ query: String, in fields: [String]) -> Bool {
 
 struct ElectricalTestDraft {
   let target, note: String
-  private let previousMatches: Int
-
-  init(target: String, note: String, observations: [String]) {
-    self.target = target
-    self.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-    let suffix = " · Test result · " + self.note
-    previousMatches = observations.filter { $0.hasSuffix(suffix) }.count
-  }
-
-  func confirmed(in observations: [String]) -> Bool {
-    observations.filter { $0.hasSuffix(" · Test result · " + note) }.count > previousMatches
-  }
+  let previousMatches: Int
 }
