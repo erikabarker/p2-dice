@@ -87,3 +87,5 @@ and calculated load (04, percent). Fuel is reported only from direct PID 5E.
 MAF, RPM and load remain separate observed signals, never silently converted into
 fuel use. If 5E is unsupported, this recorder cannot establish measured MPG.
 No proprietary PIDs, coding, resets, code clearing or firmware operations occur.
+
+**Parked oxygen-sensor inventory.** “Check supported signals” requests standard Mode 01 PID 13 once when a responder advertises it. The discovery report keeps each address’s bytes and the bank/sensor positions it reported. Other addresses and missing or ambiguous returns remain separately identified. These labels do not identify controller hardware or establish the condition of an oxygen sensor. Drive recording keeps its original polling schedule. [SAE J1979, April 2002, table B10](https://www.pgmfi.org/files/sae_obdii_j1979_200204.pdf#page=106)

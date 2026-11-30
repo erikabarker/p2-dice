@@ -546,7 +546,7 @@ static bool obd_request(EngineLink *link, const UInt8 *body, Py_ssize_t length) 
             case 0x00: case 0x20: case 0x40:
             case 0x03: case 0x05: case 0x06: case 0x07:
             case 0x04: case 0x0c: case 0x0d: case 0x0f: case 0x10: case 0x11:
-            case 0x15: case 0x34:
+            case 0x13: case 0x15: case 0x34:
             case 0x42: case 0x49: case 0x4a: case 0x4c: case 0x5e:
                 return true;
         }
