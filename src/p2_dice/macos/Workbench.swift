@@ -53,6 +53,7 @@ struct Workbench: View {
   @ViewState private var electricalChecks = false
   @ViewState private var electricalSearch = ""
   @ViewState private var driveReport: URL?
+  @ViewState private var mapRevision = 0
   @ViewState private var previousScan: Date?
   @ViewState private var previousEmissions: String?
   @ViewState private var scanFeedback = ""
@@ -333,7 +334,10 @@ struct Workbench: View {
       store.startMonitor()
     }
     .onReceive(store.$data) { data in
-      if data != nil { reloadShopHistory() }
+      if data != nil {
+        mapRevision += 1
+        reloadShopHistory()
+      }
       if let path = try? store.resourcePath("case-path") {
         driveReport = data?.lastDrive?.reportURL(settings: URL(fileURLWithPath: path))
       }
@@ -459,7 +463,7 @@ struct Workbench: View {
               mode = "Components"
             },
             showLamp: { code in lampFilter = ""; lampCode = code; mode = "Lighting" },
-            showElectrical: openElectrical
+            showElectrical: openElectrical, revision: mapRevision
           ).frame(maxWidth: .infinity, alignment: .leading)
           Divider()
           VStack(alignment: .leading, spacing: 12) {
