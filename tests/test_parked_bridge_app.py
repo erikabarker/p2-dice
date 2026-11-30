@@ -42,7 +42,7 @@ def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(
     read_flag = "--parked-baseline" if baseline else "--parked-engine-off"
     (bridge / "import_parked_read.py").write_text('SUMMARY = "ECM did not reply"\n')
     (bridge / "parked_bridge.py").write_text(
-        "import json, pathlib, sys\n"
+        "import datetime, json, pathlib, sys\n"
         "from import_parked_read import SUMMARY\n"
         "case, flag = sys.argv[1:]\n"
         f"assert flag in ({read_flag!r}, '--collect-only')\n"
@@ -51,7 +51,12 @@ def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(
         "{'module':'CEM','status':'send_timeout','summary':'CEM send timed out.'},"
         "{'module':'ECM','status':'not_attempted','summary':'ECM was never attempted.'}], 'replies':[]}\n"
         "handoff = 'complete' if flag == '--collect-only' else 'error'\n"
-        "receipt['baseline_stages'] = {'usb_handoff':{'status':handoff},'emissions':{'status':'partial'}}\n"
+        "stamp = datetime.datetime.now(datetime.UTC).isoformat()\n"
+        "index = len(pathlib.Path(case).with_suffix('.calls').read_text().splitlines())\n"
+        "if index == 4: stamp = '2001-01-01T00:00:00.123456+00:00'\n"
+        "discovery = 'unverified' if index == 5 else 'partial'\n"
+        "times = {'started_at':stamp,'finished_at':stamp}\n"
+        "receipt['baseline_stages'] = {'usb_handoff':{'status':handoff,**times},'supported_signals':{'status':discovery}}\n"
         "pathlib.Path(case).with_name('last-controller-read.json').write_text(json.dumps(receipt))\n"
         "print(json.dumps({**receipt, 'status':'partial', 'summary': SUMMARY}))\n"
         "sys.exit(1)\n"
@@ -78,6 +83,8 @@ def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(
     subprocess.run([binary], check=True, timeout=20)
     assert settings.with_suffix(".calls").read_text().splitlines() == [
         read_flag,
+        "--collect-only",
+        "--collect-only",
         "--collect-only",
         "--collect-only",
     ]
