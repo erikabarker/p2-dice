@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from typing import TextIO
 
 from p2_dice.engine import _BulkLink, _engine_session
-from p2_dice.engine_reply import UnrecognizedObdFrame
+from p2_dice.engine_reply import ShortObdFragment, UnrecognizedObdFrame
 from p2_dice.snapshot import _collect, _pids
 
 COLUMNS: tuple[str, ...] = (
@@ -166,10 +166,13 @@ def record_trip(
                         tag,
                         request,
                         rejected=rejected if details["stage"] == "sample" else None,
+                        allow_fragment_pair=True,
                     )
                 finally:
                     if rejected:
-                        details[f"rejected_{pid:02X}"] = rejected[0].__notes__
+                        details[f"rejected_{pid:02X}"] = [
+                            note for error in rejected for note in error.__notes__
+                        ]
                 tag = (tag + 1) % 65536
                 record: dict[str, object] = {
                     "elapsed_s": monotonic() - started,
@@ -187,7 +190,11 @@ def record_trip(
                     record["status"] = "response_pending"
                     raise TimeoutError(f"PID {pid:02X}: ECU response remains pending")
                 if rejected and not any(frame[3] == 0x41 for frame in selected):
-                    raise rejected[0]
+                    if not all(isinstance(error, ShortObdFragment) for error in rejected):
+                        raise rejected[0]
+                    if not selected:
+                        record["status"] = "invalid_reply"
+                        return None
                 status, data, padded = signal_payload(selected, size)
                 record["status"] = status
                 if padded:

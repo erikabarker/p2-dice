@@ -5,7 +5,12 @@ from contextlib import contextmanager
 from time import monotonic
 
 from p2_dice.engine import _BulkLink, _engine_session, _ReadTimeout, _Session
-from p2_dice.engine_reply import UnrecognizedObdFrame, decode_iso9141_data, dtc_slots
+from p2_dice.engine_reply import (
+    ShortObdFragment,
+    UnrecognizedObdFrame,
+    decode_iso9141_data,
+    dtc_slots,
+)
 
 
 def _collect(
@@ -15,6 +20,7 @@ def _collect(
     request: bytes,
     *,
     rejected: list[UnrecognizedObdFrame] | None = None,
+    allow_fragment_pair: bool = False,
 ) -> tuple[list[bytes], set[int]]:
     stage = f"OBD request {request.hex(' ')}"
     session.require_quiet(stage)
@@ -45,10 +51,17 @@ def _collect(
             if len(event) > 32:
                 preview += " ..."
             error.add_note(f"{stage}: rejected DiCE event ({len(event)} bytes): {preview}")
-            if rejected is not None and not rejected and isinstance(error, UnrecognizedObdFrame):
-                rejected.append(error)
-                continue
-            raise
+            if rejected is None or not isinstance(error, UnrecognizedObdFrame):
+                raise
+            if rejected and not (
+                allow_fragment_pair
+                and len(rejected) == 1
+                and isinstance(rejected[0], ShortObdFragment)
+                and isinstance(error, ShortObdFragment)
+            ):
+                raise
+            rejected.append(error)
+            continue
         if frame is None:
             continue
         obd = frame[3:-1]

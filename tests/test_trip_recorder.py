@@ -76,7 +76,7 @@ def test_fuel_profile_stops_if_none_of_its_signals_are_supported() -> None:
 @pytest.mark.parametrize("close_status", [0, 1])
 def test_failed_sample_keeps_rejected_event_with_its_request(close_status: int) -> None:
     rejected = event(b"\xa5")
-    link = snapshot_script([*support(fuel=False), ("01 0d", packet(rejected))])
+    link = snapshot_script([*support(fuel=False), ("01 0d", packet(rejected) * 3)])
     link.steps[-1] = (b"\x51", packet(bytes((0x51, close_status))))
     output = io.StringIO()
     with pytest.raises(ValueError, match="outside ISO 9141-2 bounds"):
@@ -110,16 +110,43 @@ def test_isolated_unrecognizable_frame_keeps_independent_speed_reply_and_next_cy
 
 
 @pytest.mark.parametrize(
-    "other", [response("41 0d 64", 0x13), response("7f 01 12"), packet(event(b"\x01"))]
+    ("rpm_reply", "expected_rpm", "status"),
+    [
+        (b"", "", "invalid_reply"),
+        (response("41 0c 1f 40", 0x13), "", "invalid_reply"),
+        (response("7f 01 12"), "", "negative_response"),
+        (response("41 0c 1f 40"), "2000.0", "replied"),
+    ],
 )
-def test_noise_without_independent_selected_speed_fails(other: bytes) -> None:
-    mixed = packet(event(b"\xa5")) + other
-    link = snapshot_script([*support(), ("01 0d", mixed)])
+def test_two_short_fragments_at_rpm_keep_valid_siblings_and_next_cycle(
+    rpm_reply: bytes, expected_rpm: str, status: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("p2_dice.trip_recorder.sleep", lambda seconds: None)
+    requests = sample(fuel=False)
+    fragments = packet(event(b"\x00")) + packet(event(b"\x01"))
+    requests[2] = ("01 0c", fragments + rpm_reply)
+    link = snapshot_script(support(fuel=False) + requests + sample(fuel=False))
     output = io.StringIO()
-    with pytest.raises(ValueError, match="outside ISO 9141-2 bounds"):
+    record_trip(link, output, source=0x12, samples=2)
+    first, second = rows(output)[1:]
+    assert first["rpm"] == expected_rpm
+    detail = json.loads(first["raw_json"])
+    assert detail["0C"]["status"] == status
+    assert len(detail["rejected_0C"]) == 2
+    assert first["speed_kph"] == "100.0"
+    assert first["maf_gps"] == "12.34"
+    assert first["load_pct"] == second["load_pct"]
+    assert second["rpm"] == "2000.0"
+    assert not link.steps
+
+
+def test_unrecognized_full_header_without_selected_reply_stops() -> None:
+    noise = packet(event(bytes.fromhex("45 00 00 00 45")))
+    link = snapshot_script([*support(), ("01 0d", noise)])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="response header"):
         record_trip(link, output, source=0x12, samples=1)
     assert rows(output)[-1]["status"] == "error"
-    assert rows(output)[-1]["speed_kph"] == ""
 
 
 def test_records_standard_units_raw_replies_and_only_selected_source() -> None:

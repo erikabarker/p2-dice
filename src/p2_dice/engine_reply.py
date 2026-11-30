@@ -2,9 +2,13 @@ class UnrecognizedObdFrame(ValueError):
     """A receive event contained no recognizable OBD response header."""
 
 
+class ShortObdFragment(UnrecognizedObdFrame):
+    """A DiCE receive event carried just one or two OBD bytes."""
+
+
 def validate_obd_frame(data: bytes) -> None:
     if len(data) in (1, 2):
-        raise UnrecognizedObdFrame(f"{len(data)}-byte frame is outside ISO 9141-2 bounds")
+        raise ShortObdFragment(f"{len(data)}-byte frame is outside ISO 9141-2 bounds")
     if not 5 <= len(data) <= 11:
         raise ValueError(f"{len(data)}-byte frame is outside ISO 9141-2 bounds")
     if data[:2] != b"\x48\x6b":
