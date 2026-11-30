@@ -19,6 +19,8 @@ struct ScanOverviewCheck {
     try Data().write(to: caseFolder.appendingPathComponent("findings.pdf"))
     precondition(data.trips.first?.reportURL(settings: settings) == nil)
     precondition(data.recordingSource == "0x12")
+    precondition(data.recordingSource(afterDiscovery: "test") == "0x12")
+    precondition(data.recordingSource(afterDiscovery: "unavailable.json") == nil)
     var base = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as! [String: Any]
     base["discoveries"] = []
     func withSensors(_ sources: [String]) throws -> CaseData {
@@ -33,6 +35,11 @@ struct ScanOverviewCheck {
     precondition(store.data?.recordingSource == "0x12" && store.tripSources == ["0x12"])
     store.data = try withSensors(["0x12", "0x23"])
     precondition(store.data?.recordingSource == nil && store.tripSources == ["0x12", "0x23"])
+    base["discoveries"] = [["name": "current", "data": ["status":"partial", "sources":[
+      ["source_address":"0x34", "signals":["speed_kph":"advertised", "rpm":"advertised", "maf_gps":"advertised"]]
+    ]]]]
+    store.data = try withSensors(["0x12"])
+    precondition(store.data?.recordingSource(afterDiscovery: "current") == "0x34")
     let control = ParkedControllerRead(started_at: Date(timeIntervalSince1970: 0), operations: [], replies: [])
     precondition(CaseData.ParkedSession(time: "2001-01-02T12:00:00Z", summary: "", status: "").isNewer(than: control))
     let batch = data.scan_batches[0]
@@ -105,6 +112,13 @@ struct ScanOverviewCheck {
     precondition(check("ECM", code: "ECM-1234", date: "2002-01-01", read: later) == .noNewerRead)
     precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: later) == .noNewerRead)
     precondition(check("ECM", code: "ECM-1234", date: "08:00:00.000Z", read: later) == .noNewerRead)
+    let nearMidnight = ParkedControllerRead(started_at: try Date("2000-04-03T00:30:00Z", strategy: .iso8601),
+      operations: later.operations, replies: later.replies)
+    precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: nearMidnight) == .noNewerRead)
+    precondition(check("ECM", code: "ECM-1234", date: "2000-04-02T20:00:00Z", read: nearMidnight) == .present)
+    for invalid in ["2000-04-01T12:00:00Z?", "2000-02-31T00:00:00Z"] {
+      precondition(check("ECM", code: "ECM-1234", date: invalid, read: later) == .noNewerRead)
+    }
     precondition(check("UEM", code: "UEM-9999", read: later) == .unchecked)
     precondition(check("CCM", code: "CCM-AAAA", read: later) == .unchecked)
     precondition(check("CEM", code: "CEM-1000", read: later) == .identity)

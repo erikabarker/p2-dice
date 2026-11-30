@@ -76,5 +76,9 @@ def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(
         check=True,
     )
     subprocess.run([binary], check=True, timeout=20)
-    assert settings.with_suffix(".calls").read_text().splitlines() == [read_flag, "--collect-only"]
+    assert settings.with_suffix(".calls").read_text().splitlines() == [
+        read_flag,
+        "--collect-only",
+        "--collect-only",
+    ]
     assert not (app / "Contents/Resources/parked-bridge/__pycache__").exists()
