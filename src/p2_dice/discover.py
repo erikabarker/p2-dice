@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from p2_dice.engine import _BulkLink, _engine_session, _Session
+from p2_dice.engine_reply import UnrecognizedObdFrame
 from p2_dice.snapshot import _collect, _pids
 from p2_dice.trip_recorder import signal_payload
 
@@ -59,6 +60,7 @@ class Capabilities(TypedDict):
     queries: list[Query]
     oxygen_positions: NotRequired[list[OxygenPositionRead]]
     oxygen_positions_error: NotRequired[str]
+    oxygen_positions_rejected_events: NotRequired[list[str]]
     error: NotRequired[str]
     cleanup_error: NotRequired[str]
     usb_close_error: NotRequired[str]
@@ -101,14 +103,32 @@ def _page(frames: list[bytes], base: int, pending: bool) -> Page:
 
 
 def _oxygen_positions(
-    session: _Session, channel: int, tag: int, advertised: set[int]
-) -> list[OxygenPositionRead]:
-    frames, pending = _collect(session, channel, tag, b"\x01\x13")
+    report: Capabilities, session: _Session, channel: int, advertised: set[int]
+) -> None:
+    rejected: list[UnrecognizedObdFrame] = []
+    try:
+        frames, pending = _collect(
+            session,
+            channel,
+            len(report["queries"]),
+            b"\x01\x13",
+            rejected=rejected,
+            allow_fragment_pair=True,
+        )
+    except (OSError, ValueError) as error:
+        report["oxygen_positions_error"] = "; ".join([str(error), *getattr(error, "__notes__", [])])
+        frames, pending = [], set()
+    if rejected:
+        report["oxygen_positions_rejected_events"] = [
+            "; ".join([str(item), *getattr(item, "__notes__", [])]) for item in rejected
+        ]
     results: list[OxygenPositionRead] = []
     for address in sorted(advertised | {frame[2] for frame in frames} | pending):
         replies = [frame for frame in frames if frame[2] == address]
         final = [frame for frame in replies if frame[3:6] != b"\x7f\x01\x78"]
         status, value, _ = signal_payload(final, 1, 0x13)
+        if "oxygen_positions_error" in report:
+            status, value = "read_failed", None
         if address in pending:
             status, value = "response_pending", None
         if address not in advertised:
@@ -131,7 +151,7 @@ def _oxygen_positions(
                 "positions": positions,
             }
         )
-    return results
+    report["oxygen_positions"] = results
 
 
 def read_capabilities(link: _BulkLink) -> Capabilities:
@@ -213,14 +233,7 @@ def _discover(
                     if "13" in source["pages"]["00"]["supported_pids"]
                 }
                 if advertised:
-                    try:
-                        report["oxygen_positions"] = _oxygen_positions(
-                            session, channel, len(report["queries"]), advertised
-                        )
-                    except (OSError, ValueError) as error:
-                        report["oxygen_positions_error"] = "; ".join(
-                            [str(error), *getattr(error, "__notes__", [])]
-                        )
+                    _oxygen_positions(report, session, channel, advertised)
             collected = True
     except (OSError, ValueError) as error:
         report["cleanup_error" if collected else "error"] = str(error)
