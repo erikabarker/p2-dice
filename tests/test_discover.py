@@ -200,7 +200,8 @@ def test_parked_oxygen_positions_are_scoped_to_the_advertising_source() -> None:
                 ("01 00", support),
                 (
                     "01 13",
-                    response("7f 01 78")
+                    packet(event(b"x"))
+                    + response("7f 01 78")
                     + response("41 13 83")
                     + response("41 13 83 00 00 00")
                     + response("41 13 00", 0x17),
@@ -209,6 +210,8 @@ def test_parked_oxygen_positions_are_scoped_to_the_advertising_source() -> None:
         )
     )
     assert "oxygen_positions" in result
+    assert "oxygen_positions_rejected_events" in result
+    assert len(result["oxygen_positions_rejected_events"]) == 1
     first, silent, unexpected = result["oxygen_positions"]
     assert result["status"] == "complete"
     assert (first["source_address"], first["status"], first["positions"]) == (
@@ -253,12 +256,18 @@ def test_optional_position_evidence_does_not_invalidate_support_pages(
 
 def test_rejected_optional_event_preserves_completed_capabilities() -> None:
     link = snapshot_script(
-        [("01 00", response("41 00 00 00 20 00")), ("01 13", packet(event(b"x")))]
+        [("01 00", response("41 00 00 00 20 00")), ("01 13", packet(event(b"xyz")))]
     )
     result = read_capabilities(link)
     assert result["status"] == "complete"
     assert "oxygen_positions_error" in result
     assert "rejected DiCE event" in result["oxygen_positions_error"]
-    assert "oxygen_positions" not in result
+    assert "oxygen_positions" in result
+    (reading,) = result["oxygen_positions"]
+    assert (reading["source_address"], reading["status"], reading["positions"]) == (
+        "0x12",
+        "read_failed",
+        [],
+    )
     assert result["sources"][0]["pages"]["00"]["supported_pids"] == ["13"]
     assert link.writes[-4:] == _RELEASE
