@@ -12,24 +12,26 @@ from p2_dice.discover import Capabilities, _discover
 from p2_dice.engine import _BulkLink, _engine_session
 from p2_dice.engine_reply import UnrecognizedObdFrame
 from p2_dice.snapshot import _collect
-from p2_dice.trip_recorder import _FUEL_SIGNALS, _SIGNALS, signal_payload
+from p2_dice.trip_recorder import (
+    _FUEL_SIGNALS,
+    _SIGNALS,
+    MIXTURE_SIGNALS,
+    scalar_value,
+    signal_payload,
+)
 
 # Existing recorder definitions and standard SAE J1979 PID encodings.
 # https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979
 _CHANNELS = (
     *_SIGNALS,
     *_FUEL_SIGNALS[1:],
-    (0x0F, "intake_c", 1, 1.0, -40),
-    (0x11, "throttle_pct", 1, 100 / 255, 0),
+    *MIXTURE_SIGNALS[:2],
     (0x4C, "commanded_throttle_pct", 1, 100 / 255, 0),
-    (0x15, "oxygen_2_voltage_v", 2, 0.005, 0),
-    (0x34, "oxygen_1_equivalence_ratio", 4, 1 / 32768, 0),
+    *MIXTURE_SIGNALS[2:],
     (0x42, "module_voltage_v", 2, 0.001, 0),
     (0x49, "pedal_d_pct", 1, 100 / 255, 0),
     (0x4A, "pedal_e_pct", 1, 100 / 255, 0),
 )
-# These PIDs include a second field (trim or current) after the measured value.
-_VALUE_BYTES = {0x15: 1, 0x34: 2}
 _LABELS = {
     "oxygen_2_voltage_v": ("Oxygen sensor 2 voltage", "V"),
     "oxygen_1_equivalence_ratio": ("Oxygen sensor 1 measured equivalence ratio", "ratio"),
@@ -126,8 +128,7 @@ def read_sensors(link: _BulkLink) -> SensorReport:
                     else:
                         row["status"], data, _ = signal_payload(finals, width)
                         if data is not None:
-                            value_bytes = data[: _VALUE_BYTES.get(pid, width)]
-                            row["value"] = int.from_bytes(value_bytes, "big") * factor + offset
+                            row["value"] = scalar_value(pid, data, factor, offset)
                 if pending:
                     raise TimeoutError(
                         "A sensor reply remains pending. Remaining signals were not requested."

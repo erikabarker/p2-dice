@@ -74,6 +74,80 @@ def test_fuel_diagnostic_stream_and_evidence_archive(
     assert embedded(page)["trips"] == []
 
 
+@pytest.mark.parametrize("direct_fuel", [True, False])
+def test_combined_profile_archives_road_and_mixture_in_the_same_polling_cycles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct_fuel: bool
+) -> None:
+    case = settings(tmp_path)
+    stop = Event()
+    queries = [
+        ("01 00", response("41 00 3e 1b 88 01")),
+        ("01 20", response("41 20 00 00 10 01")),
+        ("01 40", response("41 40 00 00 00 04" if direct_fuel else "41 40 00 00 00 00")),
+    ]
+    for short_trim in (response("41 06 78"), b""):
+        queries.extend(
+            [
+                *sample(fuel=direct_fuel),
+                ("01 03", response("41 03 02 00")),
+                ("01 05", response("41 05 78")),
+                ("01 06", short_trim),
+                ("01 07", response("41 07 90")),
+                ("01 0f", response("41 0f 44")),
+                ("01 11", response("41 11 33")),
+                ("01 15", response("41 15 80 ff")),
+                ("01 34", response("41 34 80 00 7f ff")),
+            ]
+        )
+    link = snapshot_script(queries)
+    monkeypatch.setitem(
+        sys.modules, "p2_dice._iokit", SimpleNamespace(trip_link=lambda: nullcontext(link))
+    )
+    monkeypatch.setattr("p2_dice.trip_recorder.sleep", lambda seconds: None)
+
+    class Stream(io.StringIO):
+        def write(self, value: str) -> int:
+            if json.loads(value).get("signal_status", {}).get("06") == "no_reply":
+                stop.set()
+            return super().write(value)
+
+    stream = Stream()
+    assert record_case(case, 0x12, stop, stream, combined=True) == 0
+    (path,) = (tmp_path / "archive").glob("trip-*.csv")
+    with path.open(newline="") as saved:
+        _, first, second = list(csv.DictReader(saved))
+    assert first["status"] == ("ok" if direct_fuel else "partial")
+    assert first["speed_kph"] == "100.0"
+    assert first["maf_gps"] == "12.34"
+    assert first["rpm"] == "2000.0"
+    assert float(first["load_pct"]) == pytest.approx(12800 / 255)
+    assert first["fuel_rate_lph"] == ("10.0" if direct_fuel else "")
+    assert first["fuel_system_1"] == "Closed loop · oxygen sensor feedback"
+    assert first["coolant_c"] == "80.0"
+    assert first["short_trim_b1_pct"] == "-6.25"
+    assert first["long_trim_b1_pct"] == "12.5"
+    assert first["intake_c"] == "28.0"
+    assert first["throttle_pct"] == "20.0"
+    assert first["oxygen_2_voltage_v"] == "0.64"
+    assert first["oxygen_1_equivalence_ratio"] == "1.0"
+    assert second["status"] == "partial"
+    assert second["short_trim_b1_pct"] == ""
+    detail = json.loads(second["raw_json"])
+    assert detail["06"]["status"] == "no_reply"
+    assert detail["0D"]["elapsed_s"] < detail["34"]["elapsed_s"] <= float(second["elapsed_s"])
+    latest = json.loads(stream.getvalue().splitlines()[-1])
+    assert latest["speed_kph"] == 100
+    assert latest["oxygen_2_voltage_v"] == 0.64
+    assert "short_trim_b1_pct" not in latest
+    page, status = refresh(case, "refresh")
+    assert status == 0
+    (trip,) = embedded(page)["trips"]
+    assert trip["summary"]["samples"] == 2
+    assert (trip["summary"]["us_mpg"] is not None) == direct_fuel
+    assert not link.steps
+    assert link.writes[-4:] == _RELEASE
+
+
 def test_saved_and_unfinished_trips_share_capture_order(tmp_path: Path) -> None:
     case = settings(tmp_path)
     archive = tmp_path / "archive"

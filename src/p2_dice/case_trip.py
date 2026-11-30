@@ -12,7 +12,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import TextIO
 
-from p2_dice.trip_recorder import FUEL_FIELDS, record_trip
+from p2_dice.trip_recorder import FUEL_FIELDS, MIXTURE_SIGNALS, record_trip
 
 _SIGNALS = ("speed_kph", "fuel_rate_lph", "maf_gps", "rpm", "load_pct")
 
@@ -25,19 +25,29 @@ def _stop_on_input(stream: TextIO, stop: Event) -> None:
 
 
 def record_case(
-    settings: Path, source: int, stop: Event, stream: TextIO, *, fuel_diagnostics: bool = False
+    settings: Path,
+    source: int,
+    stop: Event,
+    stream: TextIO,
+    *,
+    fuel_diagnostics: bool = False,
+    combined: bool = False,
 ) -> int:
     started = monotonic()
     terminal = False
+    fields = (
+        "status",
+        "timestamp_utc",
+        "elapsed_s",
+        *_SIGNALS,
+        *FUEL_FIELDS,
+        *(name for _, name, *_ in MIXTURE_SIGNALS),
+    )
 
     def emit(row: dict[str, str | float]) -> None:
         nonlocal terminal
-        event: dict[str, object] = {
-            key: row[key]
-            for key in ("status", "timestamp_utc", "elapsed_s", *_SIGNALS, *FUEL_FIELDS)
-            if key in row
-        }
-        if fuel_diagnostics and row["status"] == "partial":
+        event: dict[str, object] = {key: row[key] for key in fields if key in row}
+        if (fuel_diagnostics or combined) and row["status"] == "partial":
             event["signal_status"] = {
                 key: value["status"]
                 for key, value in json.loads(str(row["raw_json"])).items()
@@ -103,6 +113,7 @@ def record_case(
                         stop=stop.is_set,
                         on_row=emit,
                         fuel_diagnostics=fuel_diagnostics,
+                        combined=combined,
                     )
             Path(active).rename(Path(active).with_suffix(""))
     except KeyboardInterrupt:
@@ -117,7 +128,9 @@ def record_case(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("settings", type=Path)
-    parser.add_argument("--fuel-diagnostics", action="store_true")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--fuel-diagnostics", action="store_true")
+    profile.add_argument("--combined", action="store_true")
     parser.add_argument(
         "--source",
         required=True,
@@ -130,7 +143,12 @@ def main(argv: list[str] | None = None) -> int:
     stop = Event()
     Thread(target=_stop_on_input, args=(sys.stdin, stop), daemon=True).start()
     return record_case(
-        args.settings, args.source, stop, sys.stdout, fuel_diagnostics=args.fuel_diagnostics
+        args.settings,
+        args.source,
+        stop,
+        sys.stdout,
+        fuel_diagnostics=args.fuel_diagnostics,
+        combined=args.combined,
     )
 
 

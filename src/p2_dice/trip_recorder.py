@@ -46,6 +46,12 @@ _FUEL_SIGNALS = (
     (0x06, "short_trim_b1_pct", 1, 100 / 128, -100),
     (0x07, "long_trim_b1_pct", 1, 100 / 128, -100),
 )
+MIXTURE_SIGNALS = (
+    (0x0F, "intake_c", 1, 1.0, -40),
+    (0x11, "throttle_pct", 1, 100 / 255, 0),
+    (0x15, "oxygen_2_voltage_v", 2, 0.005, 0),
+    (0x34, "oxygen_1_equivalence_ratio", 4, 1 / 32768, 0),
+)
 FUEL_FIELDS = (
     "fuel_system_1",
     "fuel_system_2",
@@ -88,6 +94,15 @@ def signal_payload(frames: list[bytes], width: int) -> tuple[str, bytes | None, 
     return "replied", values.pop(), padded
 
 
+def scalar_value(pid: int, data: bytes, factor: float, offset: int) -> float:
+    # The rear oxygen PID also carries trim, and the wideband PID also carries current.
+    if pid == 0x15:
+        data = data[:1]
+    elif pid == 0x34:
+        data = data[:2]
+    return int.from_bytes(data, "big") * factor + offset
+
+
 def record_trip(
     link: _BulkLink,
     output: TextIO,
@@ -96,6 +111,7 @@ def record_trip(
     samples: int = 60,
     interval: float = 1.0,
     fuel_diagnostics: bool = False,
+    combined: bool = False,
     stop: Callable[[], bool] | None = None,
     on_row: Callable[[dict[str, str | float]], None] | None = None,
 ) -> None:
@@ -103,8 +119,18 @@ def record_trip(
         raise ValueError("source must be an ECU byte address other than tester 0xF1")
     if not 1 <= samples <= 10000 or not math.isfinite(interval) or not 1 <= interval <= 4:
         raise ValueError("samples must be 1..10000 and interval 1..4 seconds")
-    signals = _FUEL_SIGNALS if fuel_diagnostics else _SIGNALS
-    columns = (*COLUMNS[:3], *FUEL_FIELDS, *COLUMNS[-2:]) if fuel_diagnostics else COLUMNS
+    if fuel_diagnostics and combined:
+        raise ValueError("Choose only one recording profile")
+    signals = _SIGNALS
+    fields = COLUMNS[3:-2]
+    required = ("speed_kph", "fuel_rate_lph")
+    if fuel_diagnostics:
+        signals = _FUEL_SIGNALS
+        fields = required = FUEL_FIELDS
+    elif combined:
+        signals = (*_SIGNALS, *_FUEL_SIGNALS, *MIXTURE_SIGNALS)
+        fields = required = (*fields, *FUEL_FIELDS, *(name for _, name, *_ in MIXTURE_SIGNALS))
+    columns = (*COLUMNS[:3], *fields, *COLUMNS[-2:])
     writer = csv.DictWriter(output, fieldnames=columns)
     writer.writeheader()
     output.flush()
@@ -144,7 +170,7 @@ def record_trip(
                 finally:
                     if rejected:
                         details[f"rejected_{pid:02X}"] = rejected[0].__notes__
-                tag += 1
+                tag = (tag + 1) % 65536
                 record: dict[str, object] = {
                     "elapsed_s": monotonic() - started,
                     "request": request.hex(" "),
@@ -212,8 +238,7 @@ def record_trip(
                         ):
                             values[field] = _FUEL_STATES.get(state, f"Unrecognized (0x{state:02X})")
                     else:
-                        values[name] = int.from_bytes(data, "big") * factor + offset
-                required = FUEL_FIELDS if fuel_diagnostics else ("speed_kph", "fuel_rate_lph")
+                        values[name] = scalar_value(pid, data, factor, offset)
                 row("ok" if all(key in values for key in required) else "partial", values)
                 if stop is not None and stop():
                     break
@@ -238,7 +263,11 @@ def main(argv: list[str] | None = None) -> int:
         help="selected ECU address, e.g. 0x12",
     )
     parser.add_argument("--samples", type=int, default=60)
-    parser.add_argument(
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument(
+        "--combined", action="store_true", help="record road and mixture signals together"
+    )
+    profile.add_argument(
         "--fuel-diagnostics",
         action="store_true",
         help="record fuel-system status, coolant and bank 1 trims",
@@ -274,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                 samples=args.samples,
                 interval=args.interval,
                 fuel_diagnostics=args.fuel_diagnostics,
+                combined=args.combined,
             )
     except KeyboardInterrupt:
         print("Trip recording interrupted; existing rows retained.", file=sys.stderr)

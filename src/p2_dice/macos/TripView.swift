@@ -4,7 +4,7 @@ struct TripView: View {
   @ObservedObject var store: CaseStore
   private typealias LocalState<T> = SwiftUI.State<T>
   @LocalState private var source = ""
-  @LocalState private var fuelDiagnostics = false
+  @LocalState private var profile = TripProfile.road
   @LocalState private var fuelFolder: URL?
   @AppStorage("TripMetricUnits") private var metric = false
   private var data: CaseData? { store.data }
@@ -26,12 +26,11 @@ struct TripView: View {
       Picker(
         "Recording",
         selection: Binding(
-          get: { store.tripActive ? live.fuelDiagnostics : fuelDiagnostics },
-          set: { fuelDiagnostics = $0 }
+          get: { store.tripActive ? live.profile : profile },
+          set: { profile = $0 }
         )
       ) {
-        Text("Road signals").tag(false)
-        Text("Fuel diagnostics").tag(true)
+        ForEach(TripProfile.allCases, id: \.self) { Text($0.rawValue).tag($0) }
       }.pickerStyle(.segmented).disabled(store.tripActive)
       Picker(
         "OBD responder",
@@ -52,7 +51,7 @@ struct TripView: View {
         }.font(.caption)
       }
       HStack {
-        Button("Start while parked") { store.startTrip(source, fuelDiagnostics: fuelDiagnostics) }
+        Button("Start while parked") { store.startTrip(source, profile: profile) }
           .disabled(store.busy || store.adapters != 1 || !store.tripSources.contains(source))
         Button("Stop and save") { store.stopTrip() }.disabled(
           !store.tripActive || store.tripStopping)
@@ -63,7 +62,7 @@ struct TripView: View {
       Text(live.source.isEmpty ? live.state : live.source + " · " + live.state).foregroundStyle(
         .cyan)
       if let row = live.latest {
-        Text((live.fuelDiagnostics ? "Fuel diagnostics · " : "Road signals · ") + row.timestamp_utc)
+        Text(live.profile.rawValue + " · " + row.timestamp_utc)
           .font(.system(.caption, design: .monospaced))
         if store.tripActive {
           TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -72,7 +71,7 @@ struct TripView: View {
             }
           }
         }
-        if row.measured && live.fuelDiagnostics {
+        if row.measured && live.profile != .road {
           Grid(alignment: .leading, horizontalSpacing: 14) {
             GridRow {
               Text("Fuel system 1")
@@ -97,7 +96,31 @@ struct TripView: View {
               Text(row.long_trim_b1_pct.map { value($0, "%") } ?? missing(row, "07"))
             }
           }.monospacedDigit()
-        } else if row.measured {
+        }
+        if row.measured && live.profile == .combined {
+          Grid(alignment: .leading, horizontalSpacing: 14) {
+            GridRow {
+              Text("Intake temperature")
+              Text(row.intake_c.map { value(metric ? $0 : $0 * 9 / 5 + 32, metric ? "°C" : "°F") }
+                ?? missing(row, "0F"))
+            }
+            GridRow {
+              Text("Throttle position")
+              Text(row.throttle_pct.map { value($0, "%") } ?? missing(row, "11"))
+            }
+            GridRow {
+              Text("Oxygen sensor 2")
+              Text(row.oxygen_2_voltage_v.map { value($0, "V") } ?? missing(row, "15"))
+            }
+            GridRow {
+              Text("Oxygen sensor 1 · equivalence ratio")
+              Text(row.oxygen_1_equivalence_ratio.map {
+                $0.formatted(.number.precision(.fractionLength(3)))
+              } ?? missing(row, "34"))
+            }
+          }.monospacedDigit()
+        }
+        if row.measured && live.profile != .fuel {
           Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
             GridRow {
               Text("Road speed")
@@ -124,7 +147,7 @@ struct TripView: View {
           Text("— means no reading this sample.").font(.caption).foregroundStyle(.secondary)
         }
       }
-      if live.samples > 0 && !live.fuelDiagnostics {
+      if live.samples > 0 && live.profile != .fuel {
         Text(
           "Observed distance · "
             + value(

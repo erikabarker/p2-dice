@@ -385,7 +385,7 @@ final class CaseStore: ObservableObject {
     return sources.sorted()
   }
 
-  func startTrip(_ source: String, fuelDiagnostics: Bool = false) {
+  func startTrip(_ source: String, profile: TripProfile = .road) {
     guard !busy, !tripActive, tripSources.contains(source), diceCount() == 1 else { return }
     do {
       let process = Process()
@@ -394,7 +394,7 @@ final class CaseStore: ObservableObject {
       process.executableURL = URL(fileURLWithPath: try resourcePath("python-path"))
       process.arguments = [
         "-m", "p2_dice.case_trip", try resourcePath("case-path"), "--source", source,
-      ] + (fuelDiagnostics ? ["--fuel-diagnostics"] : [])
+      ] + profile.arguments
       process.standardInput = input
       process.standardOutput = output
       process.standardError = output
@@ -405,7 +405,7 @@ final class CaseStore: ObservableObject {
       tripActive = true
       tripStopping = false
       tripInput = input.fileHandleForWriting
-      liveTrip = TripLive(source: source, state: "Starting", fuelDiagnostics: fuelDiagnostics)
+      liveTrip = TripLive(source: source, state: "Starting", profile: profile)
       events.append("Trip recorder started · " + source)
       Task {
         var failure: String?
@@ -446,7 +446,7 @@ final class CaseStore: ObservableObject {
       }
     } catch {
       liveTrip = TripLive(source: source, state: "Could not start · " + error.localizedDescription,
-        fuelDiagnostics: fuelDiagnostics)
+        profile: profile)
       events.append(liveTrip.state)
     }
   }
