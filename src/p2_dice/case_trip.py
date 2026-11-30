@@ -47,12 +47,14 @@ def record_case(
     def emit(row: dict[str, str | float]) -> None:
         nonlocal terminal
         event: dict[str, object] = {key: row[key] for key in fields if key in row}
-        if (fuel_diagnostics or combined) and row["status"] == "partial":
-            event["signal_status"] = {
-                key: value["status"]
-                for key, value in json.loads(str(row["raw_json"])).items()
-                if isinstance(value, dict)
-            }
+        if (combined or fuel_diagnostics) and row["status"] in ("ok", "partial"):
+            raw = json.loads(str(row["raw_json"]))
+            if combined and "elapsed_s" in raw["0D"]:
+                event["speed_elapsed_s"] = raw["0D"]["elapsed_s"]
+            if row["status"] == "partial":
+                event["signal_status"] = {
+                    key: value["status"] for key, value in raw.items() if isinstance(value, dict)
+                }
         terminal = row["status"] in {"error", "interrupted"}
         if terminal:
             event["message"] = str(

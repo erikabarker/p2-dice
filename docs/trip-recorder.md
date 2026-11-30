@@ -26,7 +26,9 @@ position, oxygen sensor 2 voltage and oxygen sensor 1 equivalence ratio.
 Each signal keeps its own request completion time in `raw_json`. Reading more
 signals can lengthen the interval between speed readings. Missing values stay
 blank and a combined row is partial if any selected field is missing. Find it
-with the other road recordings in Trips. Measured MPG requires direct fuel rate.
+with the other road recordings in Trips. The live distance and saved summaries
+use the speed request's completion time to test gaps. Measured MPG also requires
+direct fuel rate and uses the time between fuel replies for the fuel volume.
 
 The highway comparison groups observed intervals from 50 to under 75 mph in
 5 mph ranges. Both endpoint speeds must fall in the same range, at most five

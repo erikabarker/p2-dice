@@ -16,7 +16,6 @@ from p2_dice.trip_recorder import (
     _FUEL_SIGNALS,
     _SIGNALS,
     MIXTURE_SIGNALS,
-    scalar_value,
     signal_payload,
 )
 
@@ -126,9 +125,9 @@ def read_sensors(link: _BulkLink) -> SensorReport:
                     elif not finals and rejected:
                         row["status"] = "invalid_reply"
                     else:
-                        row["status"], data, _ = signal_payload(finals, width)
+                        row["status"], data, _ = signal_payload(finals, width, pid)
                         if data is not None:
-                            row["value"] = scalar_value(pid, data, factor, offset)
+                            row["value"] = int.from_bytes(data, "big") * factor + offset
                 if pending:
                     raise TimeoutError(
                         "A sensor reply remains pending. Remaining signals were not requested."

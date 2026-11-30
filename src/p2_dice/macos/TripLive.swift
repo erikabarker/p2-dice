@@ -16,6 +16,7 @@ enum TripProfile: String, CaseIterable {
 
 struct TripSample: Decodable {
   let status, timestamp_utc: String
+  let speed_elapsed_s: Double?
   let elapsed_s: Double
   let speed_kph, fuel_rate_lph, maf_gps, rpm, load_pct: Double?
   let fuel_system_1, fuel_system_2: String?
@@ -48,7 +49,7 @@ struct TripLive {
     if row.measured {
       samples += 1
       if let prev = latest, prev.measured {
-        let dt = row.elapsed_s - prev.elapsed_s
+        let dt = (row.speed_elapsed_s ?? row.elapsed_s) - (prev.speed_elapsed_s ?? prev.elapsed_s)
         if dt > 0 && dt <= 5, let a = prev.speed_kph, let b = row.speed_kph {
           coveredSeconds += dt
           distanceKm += (a + b) / 2 * dt / 3600

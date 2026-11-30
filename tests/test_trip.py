@@ -1,3 +1,4 @@
+import csv
 import json
 from pathlib import Path
 
@@ -7,6 +8,36 @@ from p2_dice.cli import main
 from p2_dice.trip import trip_efficiency
 
 HEADER = "elapsed_s,speed_kph,fuel_rate_lph\n"
+
+
+@pytest.mark.parametrize(
+    ("speed_times", "fuel_times", "covered", "fuel_liters"),
+    [((1, 8), (2, 9), 0, None), ((3, 7), (3.5, 9.5), 4, None), ((3, 7), (4, 7), 4, 3 / 360)],
+)
+def test_combined_coverage_uses_real_query_completion_times(
+    tmp_path: Path,
+    speed_times: tuple[float, float],
+    fuel_times: tuple[float, float],
+    covered: int,
+    fuel_liters: float | None,
+) -> None:
+    path = tmp_path / "trip.csv"
+    with path.open("w", newline="") as file:
+        out = csv.writer(file)
+        out.writerow(
+            ["elapsed_s", "speed_kph", "fuel_rate_lph", "status", "fuel_system_1", "raw_json"]
+        )
+        for end, speed, fuel in zip((7, 10), speed_times, fuel_times, strict=True):
+            raw = {"0D": {"elapsed_s": speed}, "5E": {"elapsed_s": fuel}}
+            out.writerow([end, 100, 10, "partial", "", json.dumps(raw)])
+    report = trip_efficiency(path, allow_incomplete=True)
+    assert report["covered_s"] == covered
+    assert report["distance_km"] == pytest.approx(100 * covered / 3600)
+    if fuel_liters is None:
+        assert report["us_mpg"] is None
+        assert report["fuel_l"] is None
+    else:
+        assert report["fuel_l"] == pytest.approx(fuel_liters)
 
 
 def test_highway_comparison_uses_only_observed_intervals_in_each_band(tmp_path: Path) -> None:

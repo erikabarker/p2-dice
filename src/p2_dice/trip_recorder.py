@@ -69,7 +69,11 @@ _FUEL_STATES = {
 }
 
 
-def signal_payload(frames: list[bytes], width: int) -> tuple[str, bytes | None, bool]:
+# The remaining oxygen-sensor bytes encode trim (15) or current (34).
+_OXYGEN_VALUE_WIDTH = {0x15: 1, 0x34: 2}
+
+
+def signal_payload(frames: list[bytes], width: int, pid: int) -> tuple[str, bytes | None, bool]:
     if not frames:
         return "no_reply", None, False
     if any(frame[3] == 0x7F for frame in frames):
@@ -88,19 +92,10 @@ def signal_payload(frames: list[bytes], width: int) -> tuple[str, bytes | None, 
             data = data[:width]
         if len(data) != width:
             return "invalid_length", None, padded
-        values.add(data)
+        values.add(data[: _OXYGEN_VALUE_WIDTH.get(pid, width)])
     if len(values) != 1:
         return "conflicting_reply", None, padded
     return "replied", values.pop(), padded
-
-
-def scalar_value(pid: int, data: bytes, factor: float, offset: int) -> float:
-    # The rear oxygen PID also carries trim, and the wideband PID also carries current.
-    if pid == 0x15:
-        data = data[:1]
-    elif pid == 0x34:
-        data = data[:2]
-    return int.from_bytes(data, "big") * factor + offset
 
 
 def record_trip(
@@ -195,7 +190,7 @@ def record_trip(
                     if not selected:
                         record["status"] = "invalid_reply"
                         return None
-                status, data, padded = signal_payload(selected, size)
+                status, data, padded = signal_payload(selected, size, pid)
                 record["status"] = status
                 if padded:
                     record["zero_fill_bytes"] = 4 - size
@@ -222,7 +217,9 @@ def record_trip(
             row("support", {})
             if (combined or fuel_diagnostics) and not any(pid in supported for pid, *_ in signals):
                 if fuel_diagnostics:
-                    raise ValueError("Selected ECU advertises none of the four fuel diagnostic PIDs")
+                    raise ValueError(
+                        "Selected ECU advertises none of the four fuel diagnostic PIDs"
+                    )
                 raise ValueError("No confirmed support for the combined road and fuel PIDs")
             for index in range(samples):
                 if stop is not None and stop():
@@ -247,7 +244,7 @@ def record_trip(
                         ):
                             values[field] = _FUEL_STATES.get(state, f"Unrecognized (0x{state:02X})")
                     else:
-                        values[name] = scalar_value(pid, data, factor, offset)
+                        values[name] = int.from_bytes(data, "big") * factor + offset
                 row("ok" if all(key in values for key in required) else "partial", values)
                 if stop is not None and stop():
                     break

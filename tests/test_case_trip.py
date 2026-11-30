@@ -95,8 +95,8 @@ def test_combined_profile_archives_road_and_mixture_in_the_same_polling_cycles(
                 ("01 07", response("41 07 90")),
                 ("01 0f", response("41 0f 44")),
                 ("01 11", response("41 11 33")),
-                ("01 15", response("41 15 80 ff")),
-                ("01 34", response("41 34 80 00 7f ff")),
+                ("01 15", response("41 15 80 ff") + response("41 15 80 fe")),
+                ("01 34", response("41 34 80 00 7f ff") + response("41 34 80 00 80 00")),
             ]
         )
     link = snapshot_script(queries)
@@ -136,6 +136,7 @@ def test_combined_profile_archives_road_and_mixture_in_the_same_polling_cycles(
     assert detail["06"]["status"] == "no_reply"
     assert detail["0D"]["elapsed_s"] < detail["34"]["elapsed_s"] <= float(second["elapsed_s"])
     latest = json.loads(stream.getvalue().splitlines()[-1])
+    assert latest["speed_elapsed_s"] == detail["0D"]["elapsed_s"]
     assert latest["speed_kph"] == 100
     assert latest["oxygen_2_voltage_v"] == 0.64
     assert "short_trim_b1_pct" not in latest
