@@ -13,5 +13,16 @@ struct AdapterEdgeCheck {
     precondition(!fires(0) && !fires(1, busy: true) && !fires(1)) // Never queue a delayed read.
     precondition(!fires(nil) && !fires(1)) // Monitor failure cannot establish a new attachment.
     print("Adapter transition checks passed")
+    var recognition = VehicleAttachment()
+    precondition(recognition.update(count: 1, busy: false))
+    precondition(!recognition.update(count: nil, busy: false))
+    precondition(!recognition.update(count: 1, busy: false))
+    precondition(!recognition.update(count: 0, busy: true))
+    precondition(!recognition.update(count: 1, busy: false))
+    precondition(!recognition.update(count: 0, busy: false))
+    precondition(recognition.update(count: 1, busy: false))
+    precondition(!recognition.update(count: 0, busy: false))
+    precondition(!recognition.update(count: 2, busy: false))
+    precondition(!recognition.update(count: 1, busy: false))
   }
 }

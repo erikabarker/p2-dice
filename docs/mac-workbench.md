@@ -37,6 +37,13 @@ The installer includes the owner-selected `parked_bridge.py` and
 one parked attempt after confirmation. The Activity panel shows the outcome
 and Scan results shows any module replies the importer could verify.
 
+A bridge that also supports the Mac handoff supplies an owned plain file named
+`parked-baseline-v1` containing `1` and a newline. That installation offers
+**Read parked baseline…**. After the controller requests, the bridge returns
+DiCE to the Mac for an emissions snapshot and supported-signal check.
+**Collect previous results** uses the bridge’s recovery command without
+starting another read.
+
 Installation compiles a local SwiftUI/AppKit executable, prepares the case and signs the bundle for local use. The app uses the Python environment and case file selected at build time. Keep both at their original paths or rebuild the app for their new locations. The native **Trips** view displays observed distance, signal coverage, trip MPG where measured and full-to-full receipt intervals. The adjacent `dashboard-data.json` feeds the native window. The standalone `electrical-workbench.html` also includes trip and fuel-receipt analysis.
 
 The vehicle illustration was generated for this project. The pin locations use the local factory manual, TP 3971202, PDF pages 215 and 217–220. Each pin links to its own source page when the case contains the indexed manual.
@@ -51,7 +58,9 @@ The North American [2004 XC70 owner’s manual](https://manuals.plus/m/8a580807e
 
 ## Where to find a whole-car readout
 
-**Historical shop scans** in Scan results lists each shop report by source and
+The module comparison in **Scan results** puts each module’s dated shop fault counts and the latest parked hardware-ID and fault-read outcomes in one row. Expand a dated count to see the codes, descriptions and source. A missing reply and a check that was never requested have separate labels. Only modules with case evidence appear.
+
+**Historical shop scans by source** lists each shop report by source and
 date. Expand a controller to read its reported faults. An explicit empty list
 means the shop recorded zero codes. The unlisted group identifies catalog
 controllers the report did not cover. These observations stay separate from the
@@ -66,7 +75,7 @@ archive. Enter the report date, source, and only the modules it actually lists.
 
 **Vehicle plan → Scan results** shows named replies from imported Volvo D2
 traces. This version decodes central electronics (CEM) identification and
-the supported petrol engine controller (ECM) trouble-code reply. A missing
+the supported petrol engine controller (ECM) trouble-code reply. It can also recognize an early-P2 transmission controller (TCM) identification reply. Its part number and faults remain unread. A missing
 reply leaves that module's installation and fault status unresolved.
 
 For broader coverage with this DiCE, the free personal VDASH tier includes
@@ -83,6 +92,10 @@ and [subscription tiers](https://d5t5.com/article/subscription-types-prices).
 Use **Add symptom** in Activity to save what happened before choosing a cause. In Components, ordinary search terms and factory drawing titles narrow the reference list. A search hit identifies a candidate to examine. For an indexed designation, record a measurement, test, repair or part number when there is evidence for that component. Each entry stays in the private case. A component's documented inputs, physical proximity on a drawing and supported Mac read operations are displayed separately.
 
 The next hardware acceptance check is a named, read-only response from a non-emissions controller on the target car with its raw evidence retained, followed by a repeatable readback. Until then, factory references describe applicable equipment and the saved standard OBD addresses retain their anonymous scope.
+
+## Vehicle recognition
+
+With one DiCE already attached at launch or newly connected, the app makes one short read-only check. On ISO 9141-2 it requests the 17-character VIN from a responding ECU. A private case can point `vehicle_identity` to a relative JSON file containing a `vin` field. Workbench compares the five ordered VIN fragments and North American check digit locally and displays the match status. Recognition does not save, print or send a VIN to a service. A 2004 ECU may omit the VIN service. A valid emissions reply can confirm an awake vehicle while its identity remains unknown. With no ECU answer the status describes only the USB connection. A busy diagnostic session or bridge handoff never queues a second attempt. [SAE J1979, April 2002, service 09](https://www.pgmfi.org/files/sae_obdii_j1979_200204.pdf) · [VIN check digit](https://www.govinfo.gov/content/pkg/CFR-2024-title49-vol6/xhtml/CFR-2024-title49-vol6-part565.html).
 
 ## Read once on the next DiCE connection
 

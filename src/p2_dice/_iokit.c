@@ -444,7 +444,7 @@ static PyObject *rfc_version_reply(PyObject *self, PyObject *args) {
     return reply;
 }
 
-typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS, TRIP_READ } EngineOperation;
+typedef enum { STORED_READ, PRECLEAR_READ, CLEAR_EMISSIONS, TRIP_READ, IDENTITY_READ } EngineOperation;
 
 typedef struct {
     PyObject_HEAD
@@ -532,6 +532,9 @@ static bool obd_request(EngineLink *link, const UInt8 *body, Py_ssize_t length) 
         return false;
     unsigned tag = body[4] | (unsigned)body[5] << 8;
     UInt8 service = body[9];
+    if (link->operation == IDENTITY_READ)
+        return length == 11 && ((tag == 0 && service == 9 && body[10] == 2) ||
+                                (tag == 1 && service == 1 && body[10] == 0));
     if (link->operation == STORED_READ)
         return length == 10 && service == 3 && tag == 0;
     if (link->operation == CLEAR_EMISSIONS)
@@ -542,7 +545,9 @@ static bool obd_request(EngineLink *link, const UInt8 *body, Py_ssize_t length) 
         switch (body[10]) {
             case 0x00: case 0x20: case 0x40:
             case 0x03: case 0x05: case 0x06: case 0x07:
-            case 0x04: case 0x0c: case 0x0d: case 0x10: case 0x5e:
+            case 0x04: case 0x0c: case 0x0d: case 0x0f: case 0x10: case 0x11:
+            case 0x15: case 0x34:
+            case 0x42: case 0x49: case 0x4a: case 0x4c: case 0x5e:
                 return true;
         }
         return false;
@@ -613,6 +618,7 @@ static PyObject *link_write(EngineLink *self, PyObject *frame) {
         return NULL;
     if (!engine_request(self, (const UInt8 *)data, size))
         return PyErr_Format(PyExc_ValueError, "Unexpected frame for %s",
+                            self->operation == IDENTITY_READ ? "vehicle recognition" :
                             self->operation == STORED_READ ? "stored-code read" :
                             self->operation == PRECLEAR_READ ? "pre-clear capture" :
                             self->operation == TRIP_READ ? "trip recording" : "emissions clear");
@@ -685,6 +691,10 @@ static PyObject *preclear_link(PyObject *self, PyObject *args) {
     return open_engine_link(PRECLEAR_READ);
 }
 
+static PyObject *identity_link(PyObject *self, PyObject *args) {
+    return open_engine_link(IDENTITY_READ);
+}
+
 static PyObject *trip_link(PyObject *self, PyObject *args) {
     return open_engine_link(TRIP_READ);
 }
@@ -694,6 +704,7 @@ static PyObject *clear_emissions_link(PyObject *self, PyObject *args) {
 }
 
 static PyMethodDef methods[] = {
+    {"identity_link", identity_link, METH_NOARGS, "Claim DiCE for a VIN and supported-PID read."},
     {"trip_link", trip_link, METH_NOARGS, "Claim a DiCE interface for fixed Mode 01 trip readings."},
     {"preclear_link", preclear_link, METH_NOARGS, "Claim a DiCE interface for pre-clear readings."},
     {"clear_emissions_link", clear_emissions_link, METH_NOARGS, "Claim a DiCE interface for one emissions clear."},

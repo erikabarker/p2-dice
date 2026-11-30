@@ -54,6 +54,7 @@ def refresh(
             from p2_dice.lighting import lighting_catalog
             from p2_dice.parked import capture, outcome
             from p2_dice.prices import case_prices
+            from p2_dice.sensors import capture_sensors, recent_sensor_evidence
 
             wiring = base / case["wiring"] if case.get("wiring") else None
             if action == "symptom":
@@ -63,6 +64,8 @@ def refresh(
                     raise ValueError("Supply the component, finding type and observation")
                 record_finding(archive, Path(scratch), wiring, *finding)
             parked = sorted(archive.glob("parked-*.json"))
+            if action == "sensors":
+                result = capture_sensors(archive, Path(scratch))
             if action == "session":
                 parked.append(capture(archive, Path(scratch)))
             latest_session = outcome(parked[-1]) if parked else None
@@ -105,6 +108,15 @@ def refresh(
                     discoveries.append(target)
                 elif result:
                     raise ValueError("The OBD check ended before a capability report was saved.")
+            trips = list(
+                dict.fromkeys(
+                    path.resolve()
+                    for path in [
+                        *[base / name for name in case.get("trips", [])],
+                        *sorted([*archive.glob("trip-*.csv"), *archive.glob("trip-*.csv.partial")]),
+                    ]
+                )
+            )
             with tempfile.TemporaryDirectory(dir=settings.parent) as staging:
                 page = Path(staging) / "dashboard.html"
                 build_console(
@@ -112,20 +124,8 @@ def refresh(
                     [base / s for s in case.get("snapshots", [])] + parked,
                     wiring,
                     base / case["manual"] if case.get("manual") else None,
-                    trips=list(
-                        dict.fromkeys(
-                            path.resolve()
-                            for path in [
-                                *[base / s for s in case.get("trips", [])],
-                                *sorted(
-                                    [
-                                        *archive.glob("trip-*.csv"),
-                                        *archive.glob("trip-*.csv.partial"),
-                                    ]
-                                ),
-                            ]
-                        )
-                    ),
+                    trips=trips,
+                    sensor_evidence=recent_sensor_evidence(archive, trips),
                     fills=base / case["fills"] if case.get("fills") else None,
                     discovery=discoveries,
                     scans=scans,
@@ -170,6 +170,16 @@ def install(settings: Path, app: Path, parked_bridge: Path | None = None) -> Non
                         f"Select your installed parked bridge directory, missing owned file {name}"
                     )
                 shutil.copyfile(source, target_dir / name)
+            marker = parked_bridge / "parked-baseline-v1"
+            if marker.exists() or marker.is_symlink():
+                if (
+                    marker.is_symlink()
+                    or not marker.is_file()
+                    or marker.stat().st_uid != os.getuid()
+                    or marker.read_bytes() != b"1\n"
+                ):
+                    raise ValueError("Invalid parked baseline capability marker")
+                shutil.copyfile(marker, target_dir / marker.name)
         swift = sorted(
             str(f) for f in package.joinpath("macos").iterdir() if f.name.endswith(".swift")
         )
@@ -226,8 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     observer.add_argument("condition", choices=("lit", "out", "intermittent"))
     actions.add_parser("native-symptom").add_argument("symptom")
     actions.add_parser("native-session")
+    actions.add_parser("native-clear-emissions")
     actions.add_parser("native-refresh")
     actions.add_parser("native-discover")
+    actions.add_parser("native-sensors")
     actions.add_parser("native-import").add_argument("trace", type=Path)
     actions.add_parser("open")
     actions.add_parser("discover")
@@ -240,6 +252,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "install":
             install(args.settings, args.app, args.parked_bridge)
             return 0
+        if args.action == "native-clear-emissions":
+            from p2_dice.case_clear import clear_case
+
+            return clear_case(args.settings)
         action = args.action.removeprefix("native-")
         output, status = refresh(
             args.settings,

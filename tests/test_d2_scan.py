@@ -201,3 +201,135 @@ def test_final_fragment_dtc_words_can_contain_negative_header_bytes(tmp_path: Pa
 def test_candump_rejects_ambiguous_or_incomplete_evidence(tmp_path: Path, second: str, error: str):
     with pytest.raises(ValueError, match=error):
         scan(tmp_path, "(1.000000) can0 000FFFFE#CB7AAE1100000000", second)
+
+
+TCM_QUERY = "CAN_HS ---> ID=000ffffe data=cb 6e b9 f0 00 00 00 00"
+
+
+def tcm_frame(payload: str) -> str:
+    return "CAN_HS <--- ID=00800005 data=" + payload
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        ["cc 6e f9 f0 01 ff ff ff"],
+        ["cf 6e f9 f0 01 02 03 04"],
+        ["8f 6e f9 f0 01 02 03 04", "49 fe ff ff ff ff ff ff"],
+        [
+            "8f 6e f9 f0 01 02 03 04",
+            *(f"{8 + (i % 8):02x} aa aa aa aa aa aa aa" for i in range(1, 31)),
+            "4f 01 02 03 04 05 06 07",
+        ],
+    ],
+)
+def test_tcm_identification_proves_a_reply_without_inventing_part_or_faults(
+    tmp_path: Path, frames: list[str]
+) -> None:
+    outcome = scan(tmp_path, TCM_QUERY, *map(tcm_frame, frames))["transactions"][0]
+    assert outcome["operation"] == "tcm_identification"
+    assert outcome["status"] == "replied"
+    assert outcome["reply_records"] == list(range(2, len(frames) + 2))
+    result = outcome["result"]
+    assert result["module"] == "TCM"
+    assert result["status"] == "identification_reply"
+    assert result["response_can_id"] == "0x00800005"
+    assert result["identification"] is None
+    assert result["dtcs"] is None
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        ["cb 6e f9 f0 00 00 00 00"],
+        ["8f 6e f9 f0 01 02 03 04"],
+        ["8f 6e f9 f0 01 02 03 04", "0a 01 02 03 04 05 06 07", "49 01 00 00 00 00 00 00"],
+        ["8f 6e f9 f0 01 02 03 04", "48 00 00 00 00 00 00 00"],
+        [
+            "8f 6e f9 f0 01 02 03 04",
+            *(f"{8 + (i % 8):02x} aa aa aa aa aa aa aa" for i in range(1, 32)),
+            "49 00 00 00 00 00 00 00",
+        ],
+    ],
+)
+def test_incomplete_or_malformed_tcm_fragment_fails(tmp_path: Path, frames: list[str]) -> None:
+    item = scan(tmp_path, TCM_QUERY, *map(tcm_frame, frames))["transactions"][0]
+    assert item["status"] == "invalid_reply"
+    assert "result" not in item
+
+
+def test_tcm_trace_requires_direction_target_and_selector(tmp_path: Path) -> None:
+    answer = tcm_frame("cc 6e f9 f0 01 00 00 00")
+    other_ecu = answer.replace("00800005", "00800007")
+    other_block = answer.replace("6e f9 f0", "6e f9 f1")
+    assert scan(tmp_path, answer)["transactions"] == []
+    row = scan(tmp_path, TCM_QUERY, other_ecu, other_block)["transactions"][0]
+    assert row["status"] == "unanswered"
+    with pytest.raises(ValueError, match="locally transmitted"):
+        scan(
+            tmp_path,
+            "(2.000000) hs0 000FFFFE#CB6EB9F000000000",
+            "(2.000001) hs0 00800005#CC6EF9F001000000 T",
+        )
+    with pytest.raises(ValueError, match="eight data bytes"):
+        scan(tmp_path, "(2.000000) hs0 00800005#CC6EF9F001")
+
+
+TCM_FAULT_QUERY = TCM_QUERY.replace("b9 f0", "ae 11")
+TCM_FAULT_RESPONSE = tcm_frame("cb 6e ee 11 de ad be ef")
+TCM_ID_RESPONSE = tcm_frame("cc 6e f9 f0 01 ff ff ff")
+TCM_PENDING = tcm_frame("cc 6e 7f ae 78 00 00 00")
+TCM_DECLINED = tcm_frame("cc 6e 7f ae 22 00 00 00")
+
+
+@pytest.mark.parametrize(
+    ("queries", "responses", "status"),
+    [
+        ([TCM_QUERY, TCM_FAULT_QUERY], [TCM_FAULT_RESPONSE], ["unanswered", "replied"]),
+        ([TCM_FAULT_QUERY, TCM_QUERY], [TCM_ID_RESPONSE], ["unanswered", "replied"]),
+        (
+            [TCM_QUERY, TCM_FAULT_QUERY],
+            [TCM_FAULT_RESPONSE, TCM_ID_RESPONSE],
+            ["replied", "replied"],
+        ),
+        ([TCM_FAULT_QUERY], [TCM_PENDING, TCM_FAULT_RESPONSE], ["replied"]),
+        ([TCM_FAULT_QUERY], [TCM_PENDING], ["reply_pending"]),
+        ([TCM_QUERY, TCM_FAULT_QUERY], [TCM_DECLINED], ["unanswered", "negative_reply"]),
+        ([TCM_FAULT_QUERY], [TCM_PENDING, TCM_DECLINED], ["negative_reply"]),
+        ([TCM_FAULT_QUERY], [tcm_frame("ca 6e ee 11 00 00 00 00")], ["invalid_reply"]),
+        ([TCM_FAULT_QUERY], [TCM_ID_RESPONSE], ["unanswered"]),
+        ([TCM_FAULT_QUERY, TCM_FAULT_QUERY], [TCM_FAULT_RESPONSE], ["unanswered", "ambiguous"]),
+        (
+            [TCM_FAULT_QUERY],
+            [tcm_frame("8f 6e ee 11 ab cd 12 78"), tcm_frame("4a 00 55 de ad be ef ff")],
+            ["replied"],
+        ),
+    ],
+)
+def test_tcm_fault_outcomes_preserve_service_and_never_infer_codes(
+    tmp_path: Path, queries: list[str], responses: list[str], status: list[str]
+) -> None:
+    report = scan(tmp_path, *queries, *responses)
+    items = report["transactions"]
+    assert [item["status"] for item in items] == status
+    for item in items:
+        if item["status"] == "replied" and item["operation"] == "tcm_fault_list":
+            assert item["result"]["status"] == "fault_reply_unverified"
+            assert item["result"]["dtcs"] is None
+        if item["status"] == "negative_reply":
+            assert item["negative_code"] == 0x22
+            assert "result" not in item
+    if len(queries) == 1 and status[0] != "unanswered":
+        assert items[0]["reply_records"] == list(range(2, 2 + len(responses)))
+
+
+def test_overlapping_tcm_fragment_streams_cannot_exchange_tails(tmp_path: Path) -> None:
+    rows = scan(
+        tmp_path,
+        TCM_QUERY,
+        TCM_FAULT_QUERY,
+        tcm_frame("8f 6e f9 f0 00 00 00 00"),
+        tcm_frame("8f 6e ee 11 00 00 00 00"),
+        tcm_frame("49 00 00 00 00 00 00 00"),
+    )["transactions"]
+    assert [row["status"] for row in rows] == ["ambiguous", "ambiguous"]

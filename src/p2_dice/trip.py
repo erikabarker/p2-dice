@@ -1,4 +1,5 @@
 import csv
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,12 +17,43 @@ def _measurement(text: str, line: int) -> float | None:
     return value
 
 
+def _completion(raw: dict[str, object], pid: str, row_end: float) -> float | None:
+    detail = raw.get(pid)
+    if not isinstance(detail, dict):
+        return None
+    time = detail.get("elapsed_s")
+    if isinstance(time, (int, float)) and 0 <= time <= row_end:
+        return float(time)
+    return None
+
+
+def _overlap(
+    start: float, end: float, other_start: float | None, other_end: float | None, max_gap: float
+) -> tuple[float, float, float] | None:
+    if other_start is None or other_end is None or other_end <= other_start:
+        return None
+    gap = other_end - other_start
+    if gap - max_gap > max(math.ulp(other_start), math.ulp(other_end)):
+        return None
+    left, right = max(start, other_start), min(end, other_end)
+    if right <= left:
+        return None
+    seconds = right - left
+    # For linear interpolation, the midpoint gives the interval mean.
+    return (
+        seconds,
+        (left - start + seconds / 2) / (end - start),
+        (left - other_start + seconds / 2) / gap,
+    )
+
+
 @dataclass
 class _SpeedBand:
     seconds: float = 0
     distance_km: float = 0
+    paired_km: float = 0
+    fuel_complete: bool = True
     fuel_l: float = 0
-    fuel_seconds: float = 0
     load_seconds: float = 0
     load_sum: float = 0
 
@@ -30,8 +62,8 @@ class _SpeedBand:
             "lower_mph": mph,
             "seconds": self.seconds,
             "distance_km": self.distance_km,
-            "us_gal_per_100_mi": 100 * self.fuel_l / self.distance_km * 1.609344 / 3.785411784
-            if self.seconds == self.fuel_seconds
+            "us_gal_per_100_mi": 100 * self.fuel_l / self.paired_km * 1.609344 / 3.785411784
+            if self.fuel_complete and self.paired_km
             else None,
             "mean_load_pct": self.load_sum / self.load_seconds if self.load_seconds else None,
             "load_seconds": self.load_seconds,
@@ -46,9 +78,13 @@ def trip_efficiency(
     capture_incomplete = path.name.endswith(".csv.partial")
     previous: tuple[float, float | None, float | None] | None = None
     previous_load: float | None = None
+    previous_fuel_time: float | None = None
+    previous_load_time: float | None = None
+    previous_end: float | None = None
     bands: dict[int, _SpeedBand] = {}
     distance = fuel = covered = fuel_covered = idle = idle_fuel = skipped = 0.0
-    idle_fuel_complete = True
+    paired_km = 0.0
+    fuel_complete = idle_fuel_complete = True
     support_seen = False
     terminal = False
     gaps = samples = 0
@@ -62,6 +98,15 @@ def trip_efficiency(
             len(names) != len(set(names)) or not required.issubset(names)
         ):
             raise ValueError("expected unique columns including elapsed_s,speed_kph,fuel_rate_lph")
+        native_combined = {
+            "source_address",
+            "timestamp_utc",
+            "fuel_system_1",
+            "raw_json",
+            "rpm",
+            "maf_gps",
+            "short_trim_b1_pct",
+        }.issubset(names)
         for row in reader:
             if None in row or None in row.values():
                 raise ValueError(f"line {reader.line_num}: wrong number of fields")
@@ -99,6 +144,24 @@ def trip_efficiency(
                     raise ValueError("expected one initial support row without measurements")
                 support_seen = True
                 continue
+            if previous_end is not None and timestamp <= previous_end:
+                raise ValueError(f"line {reader.line_num}: timestamps must increase")
+            previous_end = timestamp
+            load_time: float | None = timestamp
+            fuel_time: float | None = timestamp
+            if native_combined and status in ("ok", "partial"):
+                raw = json.loads(row["raw_json"])
+                if not isinstance(raw, dict):
+                    raise ValueError(f"line {reader.line_num}: invalid combined timing evidence")
+                speed_time = _completion(raw, "0D", timestamp)
+                fuel_time = _completion(raw, "5E", timestamp)
+                load_time = _completion(raw, "04", timestamp)
+                if (speed is not None and speed_time is None) or (
+                    rate is not None and fuel_time is None
+                ):
+                    raise ValueError(f"line {reader.line_num}: missing signal completion time")
+                if speed_time is not None:
+                    timestamp = speed_time
             if previous is not None:
                 start, start_speed, start_rate = previous
                 dt = timestamp - start
@@ -115,41 +178,59 @@ def trip_efficiency(
                     stopped = speed == start_speed == 0
                     if stopped:
                         idle += dt
-                    if rate is not None and start_rate is not None:
-                        fuel_covered += dt
-                        liters = (rate / 2 + start_rate / 2) * hours
+                    paired_seconds = 0.0
+                    pair_km = liters = 0.0
+                    window = _overlap(start, timestamp, previous_fuel_time, fuel_time, max_gap_s)
+                    if rate is not None and start_rate is not None and window is not None:
+                        paired_seconds, speed_weight, fuel_weight = window
+                        pair_hours = paired_seconds / 3600
+                        pair_km = (start_speed + (speed - start_speed) * speed_weight) * pair_hours
+                        liters = (start_rate + (rate - start_rate) * fuel_weight) * pair_hours
+                        paired_km += pair_km
                         fuel += liters
-                        if stopped:
-                            idle_fuel += liters
-                    elif stopped:
-                        idle_fuel_complete = False
+                        fuel_covered += paired_seconds
+                    if not paired_seconds:
+                        fuel_complete = False
+                    if stopped:
+                        idle_fuel += liters
+                        if paired_seconds < dt:
+                            idle_fuel_complete = False
                     # Crossing a boundary gives no measured time within either speed range.
                     for lower in range(50, 75, 5):
                         lo, hi = lower * 1.609344, (lower + 5) * 1.609344
                         if lo <= start_speed < hi and lo <= speed < hi:
                             band = bands.setdefault(lower, _SpeedBand())
                             band.seconds += dt
-                            band.distance_km += (speed + start_speed) / 2 * hours
-                            if start_rate is not None and rate is not None:
-                                band.fuel_l += (start_rate / 2 + rate / 2) * hours
-                                band.fuel_seconds += dt
-                            if previous_load is not None and load is not None:
-                                band.load_sum += (previous_load + load) / 2 * dt
-                                band.load_seconds += dt
+                            band.distance_km += (speed / 2 + start_speed / 2) * hours
+                            band.paired_km += pair_km
+                            band.fuel_l += liters
+                            if not paired_seconds:
+                                band.fuel_complete = False
+                            load_window = _overlap(
+                                start, timestamp, previous_load_time, load_time, max_gap_s
+                            )
+                            if (
+                                previous_load is not None
+                                and load is not None
+                                and load_window is not None
+                            ):
+                                load_seconds, _, weight = load_window
+                                band.load_sum += (
+                                    previous_load + (load - previous_load) * weight
+                                ) * load_seconds
+                                band.load_seconds += load_seconds
                             break
             previous = timestamp, speed, rate
             previous_load = load
+            previous_fuel_time = fuel_time
+            previous_load_time = load_time
             samples += int(not terminal)
     if not covered and not allow_incomplete:
         raise ValueError("need two speed readings within the maximum gap")
     complete = (
-        bool(covered)
-        and not gaps
-        and not terminal
-        and not capture_incomplete
-        and fuel_covered == covered
+        bool(covered) and not gaps and not terminal and not capture_incomplete and fuel_complete
     )
-    mpg = distance / fuel * (3.785411784 / 1.609344) if fuel and complete else None
+    mpg = paired_km / fuel * (3.785411784 / 1.609344) if fuel and complete else None
     if not all(math.isfinite(v) for v in (covered, skipped, distance, fuel, mpg or 0)):
         raise ValueError("samples exceed numerical range")
     return {

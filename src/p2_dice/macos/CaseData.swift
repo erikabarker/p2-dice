@@ -21,7 +21,10 @@ struct Module: Decodable, Identifiable {
 }
 
 struct ParkedControllerRead: Decodable {
-  struct Operation: Decodable { let module, status, summary: String }
+  struct Operation: Decodable {
+    let module, status, summary: String
+    var operation: String? = nil
+  }
   let started_at: Date
   let operations: [Operation]
   let replies: [CaseData.Capture]
@@ -35,6 +38,20 @@ struct ParkedControllerRead: Decodable {
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       return nil
     }
+  }
+}
+
+struct SensorEvidence: Decodable {
+  let time, status, source_file: String
+  let error: String?
+  let readings: [Reading]
+
+  struct Reading: Decodable, Identifiable {
+    let source, pid, label, unit, status: String
+    let raw: [String]?
+    let time: String?
+    let value: Double?
+    var id: String { source + pid }
   }
 }
 
@@ -72,6 +89,7 @@ struct CaseData: Decodable {
       offers.filter { $0.pack > 0 && $0.usd > 0 }.sorted { $0.usd < $1.usd }
     }
   }
+  let sensor_evidence: [SensorEvidence]?
   let trips: [Trip]
   let fills: [Fill]
   struct Trip: Decodable {
@@ -298,6 +316,10 @@ final class CaseStore: ObservableObject {
   @Published var armed = UserDefaults.standard.bool(forKey: "NextDiCEReadArmed")
   private var monitor: Task<Void, Never>?
   private var edge = AdapterEdge()
+  private var attachment = VehicleAttachment()
+  private var connectionGeneration = 0
+  private var readAfterRecognition = false
+  @Published var recognizedVehicle: VehicleRecognition?
 
   func startMonitor() {
     guard monitor == nil else { return }
@@ -306,9 +328,16 @@ final class CaseStore: ObservableObject {
         let count = diceCount()
         if count != adapters {
           adapters = count
+          connectionGeneration += 1
+          recognizedVehicle = nil
           sessionStatus = ""
         }
-        if edge.update(count: count, armed: armed, busy: busy) { beginSession() }
+        let emissionsArmed = edge.update(count: count, armed: armed, busy: busy)
+        if attachment.update(count: count, busy: busy) {
+          readAfterRecognition = emissionsArmed
+          sessionStatus = "Checking vehicle…"
+          run("recognize-vehicle")
+        }
         do { try await Task.sleep(for: .seconds(2)) } catch { return }
       }
     }
@@ -330,7 +359,9 @@ final class CaseStore: ObservableObject {
     switch adapters {
     case nil: return "USB presence unavailable"
     case 0: return "DiCE disconnected"
-    case 1: return sessionStatus.isEmpty ? "DiCE attached · ECU unverified" : sessionStatus
+    case 1:
+      if !sessionStatus.isEmpty { return sessionStatus }
+      return recognizedVehicle?.label ?? "DiCE attached · ECU unverified"
     default: return "Multiple DiCE adapters · select one by disconnecting the others"
     }
   }
@@ -354,7 +385,7 @@ final class CaseStore: ObservableObject {
     return sources.sorted()
   }
 
-  func startTrip(_ source: String, fuelDiagnostics: Bool = false) {
+  func startTrip(_ source: String, profile: TripProfile = .road) {
     guard !busy, !tripActive, tripSources.contains(source), diceCount() == 1 else { return }
     do {
       let process = Process()
@@ -363,7 +394,7 @@ final class CaseStore: ObservableObject {
       process.executableURL = URL(fileURLWithPath: try resourcePath("python-path"))
       process.arguments = [
         "-m", "p2_dice.case_trip", try resourcePath("case-path"), "--source", source,
-      ] + (fuelDiagnostics ? ["--fuel-diagnostics"] : [])
+      ] + profile.arguments
       process.standardInput = input
       process.standardOutput = output
       process.standardError = output
@@ -374,7 +405,7 @@ final class CaseStore: ObservableObject {
       tripActive = true
       tripStopping = false
       tripInput = input.fileHandleForWriting
-      liveTrip = TripLive(source: source, state: "Starting", fuelDiagnostics: fuelDiagnostics)
+      liveTrip = TripLive(source: source, state: "Starting", profile: profile)
       events.append("Trip recorder started · " + source)
       Task {
         var failure: String?
@@ -415,7 +446,7 @@ final class CaseStore: ObservableObject {
       }
     } catch {
       liveTrip = TripLive(source: source, state: "Could not start · " + error.localizedDescription,
-        fuelDiagnostics: fuelDiagnostics)
+        profile: profile)
       events.append(liveTrip.state)
     }
   }
@@ -453,24 +484,88 @@ final class CaseStore: ObservableObject {
     Bundle.main.url(forResource: "parked_bridge", withExtension: "py", subdirectory: "parked-bridge")
   }
 
+  var supportsParkedBaseline: Bool {
+    Bundle.main.url(forResource: "parked-baseline-v1", withExtension: nil, subdirectory: "parked-bridge") != nil
+  }
+
+  var parkedReadLabel: String { supportsParkedBaseline ? "Parked baseline" : "CEM ID & ECM faults" }
+
+  struct EmissionsClear: Decodable {
+    struct Capture: Decodable { let time, status, summary: String }
+    struct Acknowledgement: Decodable { let time, source: String }
+    let time, status, summary: String
+    let before, after: Capture?
+    let ack: Acknowledgement?
+    let clear_error: String?
+  }
+
+  @Published private(set) var lastEmissionsClear: EmissionsClear?
+  @Published private(set) var emissionsClearError: String?
+  @Published private(set) var clearingEmissions = false
+
+  var canClearEmissions: Bool { adapters == 1 && !busy }
+
+  func clearEmissions() {
+    guard canClearEmissions, diceCount() == 1 else {
+      emissionsClearError = "The clear needs one connected DiCE and an idle workbench."
+      return
+    }
+    run("native-clear-emissions")
+  }
+
+  func loadEmissionsClear() {
+    guard !clearingEmissions else { return }
+    struct Settings: Decodable { let archive: String }
+    do {
+      let file = URL(fileURLWithPath: try resourcePath("case-path"))
+      let decoder = JSONDecoder()
+      let settings = try decoder.decode(Settings.self, from: Data(contentsOf: file))
+      let archive = URL(fileURLWithPath: settings.archive, relativeTo: file.deletingLastPathComponent())
+      let files = try FileManager.default.contentsOfDirectory(
+        at: archive, includingPropertiesForKeys: nil)
+      if let newest = files.filter({
+        $0.lastPathComponent.hasPrefix("emissions-clear-") && $0.pathExtension == "json"
+      }).max(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        lastEmissionsClear = try decoder.decode(EmissionsClear.self, from: Data(contentsOf: newest))
+      }
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return
+    } catch {
+      emissionsClearError = "Could not read the emissions clear archive: " + error.localizedDescription
+    }
+  }
+
   private struct BridgeOutcome: Decodable { let status, summary: String }
 
   func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
     guard !busy else { return }
+    let clear = action == "native-clear-emissions"
+    if clear {
+      emissionsClearError = nil
+      lastEmissionsClear = nil
+    }
     do {
       let python = try resourcePath("python-path")
       let settings = try resourcePath("case-path")
       let arguments: [String]
-      let controllerRead = action == "parked-controller-read"
-      let label = controllerRead ? "CEM ID & ECM faults" : action
-      if controllerRead {
+      let recognition = action == "recognize-vehicle"
+      let generation = connectionGeneration
+      let collectOnly = action == "parked-collect"
+      let controllerRead = action == "parked-controller-read" || collectOnly
+      let label = collectOnly ? "Collect parked results" : (controllerRead ? parkedReadLabel : action)
+      if recognition {
+        arguments = ["-B", "-m", "p2_dice.vehicle_presence", settings]
+      } else if controllerRead {
         guard let parkedBridge else { throw CocoaError(.fileNoSuchFile) }
-        arguments = ["-B", "-E", "-s", parkedBridge.path, settings, "--parked-engine-off"]
+        let readFlag = supportsParkedBaseline ? "--parked-baseline" : "--parked-engine-off"
+        arguments = ["-B", "-E", "-s", parkedBridge.path, settings, collectOnly ? "--collect-only" : readFlag]
+        if supportsParkedBaseline && !collectOnly && armed { setArmed(false) }
       } else {
         arguments = ["-m", question == nil ? "p2_dice.case_app" : "p2_dice.case_agent", settings, action] + extra
       }
       busy = true
-      events.append("Started · \(label)")
+      if clear { clearingEmissions = true }
+      if !recognition { events.append("Started · \(label)") }
       if question != nil {
         agentReply = ""
         replyContext = ([action.capitalized] + extra).joined(separator: " · ")
@@ -495,29 +590,70 @@ final class CaseStore: ObservableObject {
             process.waitUntilExit()
             return (process.terminationStatus, String(decoding: bytes, as: UTF8.self))
           }.value
+          if recognition {
+            busy = false
+            let continueEmissions = readAfterRecognition
+            readAfterRecognition = false
+            guard generation == connectionGeneration, adapters == 1 else { return }
+            let observed = VehicleRecognition(rawValue: result.1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? .unavailable
+            recognizedVehicle = observed
+            sessionStatus = ""
+            if continueEmissions && armed && observed != .differentVehicle { beginSession() }
+            return
+          }
           if action == "native-session" {
+            if result.0 == 0 && generation == connectionGeneration && adapters == 1
+              && recognizedVehicle != .matched && recognizedVehicle != .differentVehicle {
+              recognizedVehicle = .unidentified
+            }
             sessionStatus =
               result.0 == 0
-              ? "Session finished · see archived ECU results"
+              ? (recognizedVehicle == nil ? "Session finished · see archived ECU results" : "")
               : "Session incomplete · see Activity; retry with Read emissions now"
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
           if question != nil { agentReply = result.1 }
-          if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+          if clear {
+            if let report = try? JSONDecoder().decode(EmissionsClear.self, from: Data(result.1.utf8)) {
+              lastEmissionsClear = report
+              events.append("Emissions clear · \(report.status)\n\(report.summary)")
+            } else {
+              emissionsClearError = "Clear result unavailable · " + result.1
+              events.append(emissionsClearError ?? status)
+            }
+          } else if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
             events.append("\(label) · \(report.status)\n\(report.summary)")
           } else {
             events.append(
               "\(status) · \(label)" + (question == nil && !result.1.isEmpty ? "\n\(result.1)" : ""))
           }
-          if question == nil { reload() }
+          if question == nil && !clear { reload() }
         } catch {
+          if recognition {
+            if generation == connectionGeneration { recognizedVehicle = .unavailable }
+            readAfterRecognition = false
+            busy = false
+            return
+          }
           if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
           events.append("\(action) · \(error.localizedDescription)")
           if question != nil { agentReply = error.localizedDescription }
+          if clear { emissionsClearError = error.localizedDescription }
         }
         busy = false
+        if clear {
+          clearingEmissions = false
+          if lastEmissionsClear?.before != nil { run("native-refresh") }
+        }
       }
     } catch {
+      if action == "recognize-vehicle" {
+        readAfterRecognition = false
+        recognizedVehicle = .unavailable
+        sessionStatus = ""
+        return
+      }
+      if clear { emissionsClearError = error.localizedDescription }
       if action == "native-session" { sessionStatus = "Read failed · retry with Read emissions now" }
       events.append(error.localizedDescription)
     }

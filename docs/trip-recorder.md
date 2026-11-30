@@ -20,6 +20,18 @@ and elapsed times. A partial sample preserves each missing signal's reason.
 The CLI accepts `--fuel-diagnostics` for the same four Mode 01 PIDs (03/05/06/07).
 See the [OBD PID reference](https://help.emtronaustralia.com.au/emtune/Newtopic2.html).
 
+Select **Road + fuel** (CLI `--combined`) to record both profiles in a single
+trip CSV. This profile also reads advertised intake temperature, throttle
+position, oxygen sensor 2 voltage and oxygen sensor 1 equivalence ratio.
+Each signal keeps its own request completion time in `raw_json`. Reading more
+signals can lengthen the interval between speed readings. Missing values stay
+blank and a combined row is partial if any selected field is missing. Find it
+with the other road recordings in Trips. The live distance and saved summaries
+use the speed request's completion time to test gaps. Measured MPG also requires
+direct fuel rate. Fuel coverage counts the time spanned by both signals in each
+pair of cycles. MPG uses distance and fuel over those same intervals. Total
+observed distance can cover more time when speed and fuel readings are offset.
+
 The highway comparison groups observed intervals from 50 to under 75 mph in
 5 mph ranges. Both endpoint speeds must fall in the same range, at most five
 seconds apart. Each row shows measured time, time-weighted calculated engine
@@ -39,15 +51,20 @@ uv run --locked python -m p2_dice.trip_recorder "$HOME/Data/p2-dice/trip.csv" --
 ```
 
 Use a new path in your private local data directory. Files are created with owner-only mode 0600; existing files are preserved.
-There is no arbitrary-request argument. The separate native trip link permits only
-Mode 01 support bitmaps 00/20/40, road PIDs 0D/5E/10/0C/04 and the four fuel
-diagnostic PIDs above. The selected ECU
+There is no arbitrary-request argument. The trip recorder requests Mode 01 support bitmaps 00/20/40 and the fixed signals
+for the selected profile. The selected ECU
 must advertise a PID before it is requested. The recorder uses the existing ISO
 9141-2 initialization and filter/channel/protocol cleanup. Ctrl-C attempts that
-cleanup, flushes retained rows and exits 130. During a scalar sample, one 1–2 byte OBD payload or an unrecognized OBD header inside a valid DiCE receive event is kept under `rejected_<PID>` in the raw record. The recorder accepts the value only if the same query receives a valid positive reply from the selected source within its original window. A second rejected event or an unconfirmed reading stops the recording. Other communication errors stop recording,
+cleanup, flushes retained rows and exits 130.
+During a scalar sample, the recorder retains up to two 1–2 byte OBD fragments
+for that query in `raw_json`. Only a separate valid reply from the selected
+ECU supplies a value. If the adapter confirmed the request and no such reply
+arrives, the reading stays blank and the next signal is polled. A third fragment
+stops the session. A longer unrecognized OBD header can be tolerated once if
+a valid reply follows. Other communication errors stop recording,
 retain prior rows and exit 2; they do not trigger automatic reinitialization.
 
-The CSV columns are `timestamp_utc`, `elapsed_s`, `source_address`, `speed_kph`,
+The default road CSV columns are `timestamp_utc`, `elapsed_s`, `source_address`, `speed_kph`,
 `fuel_rate_lph`, `maf_gps`, `rpm`, `load_pct`, `status` and `raw_json`. Times use
 UTC plus monotonic elapsed seconds. Each row describes one sequential polling
 cycle, not simultaneous readings. `raw_json` preserves each query's completion
@@ -55,7 +72,7 @@ elapsed time, status and validated ISO 9141 frames, including other responders;
 only the selected address supplies numeric values. Repeated identical replies
 are accepted, while conflicting selected-source values stop recording.
 
-`support` marks the initial discovery-only row. Sample status is `ok` only when
+`support` marks the initial discovery-only row. For the default road profile, sample status is `ok` only when
 both speed and direct fuel rate are present; otherwise it is `partial`. Missing,
 unsupported and negatively answered signals stay blank. `error` and `interrupted`
 mark terminal gaps. Every completed row is flushed. A cycle can take longer than

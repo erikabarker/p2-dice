@@ -354,7 +354,28 @@ def test_clear_is_attempted_once_even_after_write_failure(
 
 
 def test_trip_transport_accepts_only_the_fixed_standard_pid_set(native: ModuleType) -> None:
-    allowed = {0x00, 0x20, 0x40, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0C, 0x0D, 0x10, 0x5E}
+    allowed = {
+        0x00,
+        0x20,
+        0x40,
+        0x03,
+        0x04,
+        0x05,
+        0x06,
+        0x07,
+        0x0C,
+        0x0D,
+        0x0F,
+        0x10,
+        0x11,
+        0x15,
+        0x34,
+        0x42,
+        0x49,
+        0x4A,
+        0x4C,
+        0x5E,
+    }
     with native.test_link("permitted-writes", "trip") as link:
         for pid in range(256):
             frame = obd_frame(bytes((1, pid)), 0xFFFF)

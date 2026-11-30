@@ -3,11 +3,16 @@ import SwiftUI
 enum D2Read: String, CaseIterable {
   case cem = "cem_identification"
   case ecm = "ecm_dtcs"
+  case tcm = "tcm_identification"
+
+  case tcmFaults = "tcm_fault_list"
 
   var title: String {
     switch self {
     case .cem: return "CEM · Hardware identification"
     case .ecm: return "ECM · Trouble codes"
+    case .tcm: return "TCM · Identification reply"
+    case .tcmFaults: return "TCM · Fault-list reply"
     }
   }
 
@@ -24,6 +29,16 @@ enum D2Read: String, CaseIterable {
       {
         return "Identified · Hardware part \(number)"
       }
+    case .tcm:
+      if capture?.module == "TCM", capture?.status == "identification_reply",
+        capture?.response_can_id?.lowercased() == "0x00800005" {
+        return "Identification reply · Part number undecoded"
+      }
+    case .tcmFaults:
+      if capture?.module == "TCM", capture?.status == "fault_reply_unverified",
+        capture?.response_can_id?.lowercased() == "0x00800005", capture?.dtcs == nil {
+        return "Fault-list reply · Codes undecoded"
+      }
     case .ecm:
       if capture?.module == "ECM", capture?.status == "dtcs_reported", let codes = capture?.dtcs {
         return codes.isEmpty
@@ -34,6 +49,18 @@ enum D2Read: String, CaseIterable {
   }
 }
 
+extension ParkedControllerRead.Operation {
+  var read: D2Read? {
+    if let operation { return D2Read(rawValue: operation) }
+    switch module {
+    case "CEM": return .cem
+    case "ECM": return .ecm
+    case "TCM": return .tcm
+    default: return nil
+    }
+  }
+}
+
 extension CaseData.Batch.Body.Transaction {
   var read: D2Read? { operation.flatMap(D2Read.init(rawValue:)) }
 
@@ -41,6 +68,8 @@ extension CaseData.Batch.Body.Transaction {
     switch status {
     case "replied": return read?.reply(result) ?? "Reply for unrecognized operation"
     case "unanswered": return "No reply recorded"
+    case "negative_reply": return "Controller declined the read"
+    case "reply_pending": return "Controller requested more time · No final reply"
     case "invalid_reply": return "Invalid reply"
     case "ambiguous": return "Ambiguous reply"
     case "unsupported": return "Unsupported request"
@@ -51,19 +80,19 @@ extension CaseData.Batch.Body.Transaction {
 
 extension CaseData {
   var namedD2Replies: [String] {
-    var names = Set<String>()
-    for capture in individualD2Reads
-    where D2Read.allCases.contains(where: { $0.validatedReply(capture) != nil }) {
-      names.insert(capture.module)
+    Set(validatedD2Replies.map(\.module)).sorted()
+  }
+
+  var validatedD2Replies: [Capture] {
+    let individual = individualD2Reads.filter { capture in
+      D2Read.allCases.contains { $0.validatedReply(capture) != nil }
     }
-    for batch in scan_batches {
-      for row in batch.data.transactions where row.status == "replied" {
-        if let capture = row.result, row.read?.validatedReply(capture) != nil {
-          names.insert(capture.module)
-        }
+    return individual + scan_batches.flatMap { batch in
+      batch.data.transactions.compactMap { row in
+        guard row.status == "replied", row.read?.validatedReply(row.result) != nil else { return nil }
+        return row.result
       }
     }
-    return names.sorted()
   }
 
   var individualD2Reads: [Capture] {
@@ -78,6 +107,76 @@ extension CaseData {
   }
 }
 
+struct ModuleEvidence: Identifiable {
+  struct ShopResult {
+    let date, source: String
+    let row: ReportArchive.ShopReport.ModuleResult
+  }
+
+  let id: String
+  let history: [ShopResult]
+  let hardware, faults: String
+
+  static func rows(
+    reports: [ReportArchive.ShopReport], read: ParkedControllerRead?, archivedReplies: [CaseData.Capture]
+  ) -> [Self] {
+    var history: [String: [ShopResult]] = [:]
+    for report in reports {
+      for row in report.modules {
+        history[row.module, default: []].append(ShopResult(date: report.date, source: report.source, row: row))
+      }
+    }
+    var seen = Set<String>()
+    let latest = read?.operations.map(\.module).filter { seen.insert($0).inserted } ?? []
+    let otherModules = Set(history.keys).union(archivedReplies.map(\.module)).subtracting(latest).sorted()
+    return (latest + otherModules).map { module in
+      let operations = read?.operations.filter { $0.module == module } ?? []
+      var hardware = "Not tested"
+      var faults = "Not tested"
+      for operation in operations {
+        guard let kind = operation.read else { continue }
+        let capture = read?.replies.first { $0.module == module && kind.validatedReply($0) != nil }
+        let result: String
+        switch operation.status {
+        case "no_reply": result = "No reply"
+        case "not_attempted": result = "Not tested"
+        case "replied": result = "Reply details unavailable"
+        default: result = operation.summary
+        }
+        if kind == .cem {
+          hardware = result
+          if operation.status == "replied", D2Read.cem.validatedReply(capture) != nil,
+            let number = capture?.identification?.hardware_part_number {
+            hardware = number
+          }
+        } else if kind == .tcm {
+          hardware = operation.status == "replied" ? D2Read.tcm.validatedReply(capture) ?? result : result
+        } else if kind == .tcmFaults {
+          faults = operation.status == "replied" ? kind.validatedReply(capture) ?? result : result
+        } else if kind == .ecm {
+          if operation.status == "replied", D2Read.ecm.validatedReply(capture) != nil,
+            let codes = capture?.dtcs {
+            faults = codes.isEmpty ? "0 codes" : codes.joined(separator: ", ")
+          } else {
+            faults = result
+          }
+        }
+      }
+      let priorIDs = Set(archivedReplies.filter { $0.module == module }.compactMap {
+        $0.identification?.hardware_part_number
+      })
+      if !priorIDs.isEmpty && !priorIDs.contains(hardware) {
+        hardware += "\nEarlier trace · " + priorIDs.sorted().joined(separator: ", ")
+      }
+      if module == "TCM", !operations.contains(where: { $0.read == .tcm && $0.status == "replied" }),
+        archivedReplies.contains(where: { D2Read.tcm.validatedReply($0) != nil }) {
+        hardware += "\nEarlier trace · Identification reply"
+      }
+      return Self(id: module, history: history[module] ?? [], hardware: hardware, faults: faults)
+    }
+  }
+}
+
 struct ParkedReadRows: View {
   let read: ParkedControllerRead
   var module: String?
@@ -87,9 +186,8 @@ struct ParkedReadRows: View {
       Text("Last parked controller read").font(.headline)
       Text(read.started_at.formatted(date: .abbreviated, time: .shortened))
         .font(.caption).foregroundStyle(.secondary)
-      ForEach(read.operations.filter { module == nil || $0.module == module }, id: \.module) { row in
-        let capture = read.replies.first { $0.module == row.module }
-        let details = D2Read.allCases.compactMap { $0.validatedReply(capture) }.first
+      ForEach(Array(read.operations.filter { module == nil || $0.module == module }.enumerated()), id: \.offset) { _, row in
+        let details = read.replies.filter { $0.module == row.module }.compactMap { row.read?.validatedReply($0) }.first
         Text(row.status == "replied" ? details.map { row.module + " · " + $0 } ?? row.summary : row.summary)
           .font(.callout)
       }
@@ -122,17 +220,60 @@ struct ModuleScanResults: View {
       Divider()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 16) {
-          if let lastControllerRead {
-            ParkedReadRows(read: lastControllerRead)
+          let comparison = ModuleEvidence.rows(
+            reports: reports, read: lastControllerRead, archivedReplies: data.validatedD2Replies)
+          if !comparison.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("\(comparison.count) modules in case records").font(.headline)
+              Text(lastControllerRead.map {
+                "Latest parked read · " + $0.started_at.formatted(date: .abbreviated, time: .shortened)
+              } ?? "No parked read recorded")
+              .font(.caption).foregroundStyle(.secondary)
+              Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 9) {
+                GridRow {
+                  Text("Module")
+                  Text("Shop faults · date")
+                  Text("Live hardware ID")
+                  Text("Live faults")
+                }.font(.caption.bold()).foregroundStyle(.secondary)
+                Divider()
+                ForEach(comparison) { item in
+                  GridRow {
+                    Text(item.id).bold()
+                      .help(data.modules.first { $0.code == item.id }?.name ?? item.id)
+                    VStack(alignment: .leading, spacing: 3) {
+                      if item.history.isEmpty { Text("No shop result") }
+                      ForEach(Array(item.history.enumerated()), id: \.offset) { _, report in
+                        DisclosureGroup {
+                          Text(report.source).font(.caption)
+                          ForEach(Array(report.row.codes.enumerated()), id: \.offset) { _, code in
+                            Text(code.code + " · " + code.description)
+                          }
+                        } label: {
+                          let count = report.row.codes.count
+                          Text("\(count) " + (count == 1 ? "code" : "codes") + " · " + report.date)
+                        }
+                      }
+                    }
+                    Text(item.hardware).monospacedDigit()
+                    Text(item.faults)
+                  }.font(.callout)
+                }
+              }
+            }
             Divider()
+          }
+          if let lastControllerRead {
+            DisclosureGroup("Parked read details") { ParkedReadRows(read: lastControllerRead) }
           }
           if let reportError {
             Text("Could not read the shop scan history: " + reportError).foregroundStyle(.orange)
           }
           if !reports.isEmpty {
-            Text("Historical shop scans").font(.headline)
-            ForEach(Array(reports.enumerated()), id: \.offset) { _, report in
-              shopReport(report)
+            DisclosureGroup("Historical shop scans by source") {
+              ForEach(Array(reports.enumerated()), id: \.offset) { _, report in
+                shopReport(report)
+              }
             }
             Divider()
             Text("Imported Volvo D2 traces").font(.headline)
@@ -172,6 +313,8 @@ struct ModuleScanResults: View {
               Text("Individual trace · " + capture.module).font(.headline)
               if capture.module == "CEM" {
                 Text(D2Read.cem.reply(capture))
+              } else if capture.module == "TCM" {
+                Text(D2Read.tcmFaults.validatedReply(capture) ?? D2Read.tcm.reply(capture))
               } else if capture.module == "ECM" {
                 Text(D2Read.ecm.reply(capture))
               } else {
@@ -183,7 +326,7 @@ struct ModuleScanResults: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       }
-    }.padding().frame(minWidth: 520, idealWidth: 650, minHeight: 360, idealHeight: 550)
+    }.padding().frame(minWidth: 650, idealWidth: 760, minHeight: 360, idealHeight: 550)
   }
 
   private func shopReport(_ report: ReportArchive.ShopReport) -> some View {

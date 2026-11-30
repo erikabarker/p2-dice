@@ -27,3 +27,37 @@ func diceCount() -> Int? {
   }
   return IOIteratorIsValid(iterator) != 0 ? count : nil
 }
+
+struct VehicleAttachment {
+  private var consumed = false
+
+  mutating func update(count: Int?, busy: Bool) -> Bool {
+    guard let count else { return false }
+    if count == 0 {
+      if !busy { consumed = false }
+      return false
+    }
+    if count != 1 || busy {
+      consumed = true
+      return false
+    }
+    guard !consumed else { return false }
+    consumed = true
+    return true
+  }
+}
+
+enum VehicleRecognition: String {
+  case matched, differentVehicle = "different_vehicle", unidentified = "vehicle_replied"
+  case noReply = "no_reply", unavailable
+
+  var label: String {
+    switch self {
+    case .matched: return "This XC70 · VIN confirmed"
+    case .differentVehicle: return "Different vehicle · VIN does not match this case"
+    case .unidentified: return "Vehicle responding · VIN unconfirmed"
+    case .noReply: return "DiCE connected · No vehicle response"
+    case .unavailable: return "DiCE connected · Vehicle check unavailable"
+    }
+  }
+}

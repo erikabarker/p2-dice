@@ -9,6 +9,13 @@ from typing import TypedDict
 from p2_dice.cem import CEM_IDENTIFICATION_REQUEST, decode_cem_identification
 from p2_dice.d2_trace import read_excerpt, records
 from p2_dice.ecm import ECM_DTCS_REQUEST, decode_ecm_dtcs
+from p2_dice.tcm import (
+    TCM_FAULT_REQUEST,
+    TCM_IDENTIFICATION_REQUEST,
+    TCM_REPLY_ID,
+    decode_tcm_fault_list,
+    decode_tcm_identification,
+)
 
 type Frame = tuple[bool, int, bytes]
 
@@ -30,8 +37,19 @@ _CEM = _Operation(
     decode_cem_identification,
 )
 _ECM = _Operation("ecm_dtcs", ECM_DTCS_REQUEST, 0x00800021, b"\x7a\xee\x11", decode_ecm_dtcs)
-_BY_TARGET = {op.request[1]: op for op in (_CEM, _ECM)}
-_BY_REPLY = {op.reply_id: op for op in (_CEM, _ECM)}
+_TCM = _Operation(
+    "tcm_identification",
+    TCM_IDENTIFICATION_REQUEST,
+    TCM_REPLY_ID,
+    b"\x6e\xf9\xf0",
+    decode_tcm_identification,
+)
+_TCM_FAULTS = _Operation(
+    "tcm_fault_list", TCM_FAULT_REQUEST, TCM_REPLY_ID, b"\x6e\xee\x11", decode_tcm_fault_list
+)
+_OPERATIONS = (_CEM, _ECM, _TCM, _TCM_FAULTS)
+_BY_REQUEST = {op.request: op for op in _OPERATIONS}
+_REPLY_IDS = {op.reply_id for op in _OPERATIONS}
 
 
 @dataclass
@@ -49,7 +67,17 @@ class _Transaction:
         if self.repeated:
             self.report["status"] = "ambiguous"
             return False
-        frames = [(True, 0x000FFFFE, self.operation.request), *(frame for _, frame in self.replies)]
+        responses = [frame for _, frame in self.replies]
+        if self.operation is _TCM_FAULTS:
+            while responses and responses[0][2][:5] == bytes.fromhex("cc 6e 7f ae 78"):
+                responses.pop(0)
+            if not responses:
+                self.report["status"] = "reply_pending"
+                return False
+            if len(responses) == 1 and responses[0][2][:4] == bytes.fromhex("cc 6e 7f ae"):
+                self.report.update(status="negative_reply", negative_code=responses[0][2][4])
+                return True
+        frames = [(True, 0x000FFFFE, self.operation.request), *responses]
         try:
             result = self.operation.decode(frames, digest)
         except ValueError as error:
@@ -78,10 +106,10 @@ def import_d2_scan(path: Path) -> ScanReport:
     raw = read_excerpt(path)
     digest = hashlib.sha256(raw).hexdigest()
     transactions: list[dict[str, object]] = []
-    active: dict[int, _Transaction] = {}
-    unresolved: set[int] = set()
+    active: dict[_Operation, _Transaction] = {}
+    unresolved: set[_Operation] = set()
     open_streams: dict[int, int] = {}
-    unsupported_same_service: set[int] = set()
+    unsupported_same_service: set[_Operation] = set()
     number = 0
     for number, frame in enumerate(records(raw), 1):
         sending, identifier, data = frame
@@ -89,10 +117,11 @@ def import_d2_scan(path: Path) -> ScanReport:
             if identifier != 0x000FFFFE:
                 continue
             target = data[1]
-            previous = active.pop(target, None)
-            if previous is not None and not previous.finish(digest):
-                unresolved.add(target)
-            op = _BY_TARGET.get(target)
+            op = _BY_REQUEST.get(data)
+            for previous_op in tuple(active):
+                superseded = previous_op is op or (op is None and previous_op.request[1] == target)
+                if superseded and not active.pop(previous_op).finish(digest):
+                    unresolved.add(previous_op)
             item: dict[str, object] = {
                 "request_record": number,
                 "operation": None,
@@ -100,17 +129,17 @@ def import_d2_scan(path: Path) -> ScanReport:
                 "reply_records": [],
             }
             transactions.append(item)
-            if op is not None and data == op.request:
+            if op is not None:
                 item.update(operation=op.name, status="unanswered")
-                active[target] = _Transaction(op, item, target in unresolved)
-            elif op is not None and data[2] == op.request[2]:
-                # Unsupported reads have no validated completion in this importer.
-                unsupported_same_service.add(target)
-                if data[3] == op.request[3]:
-                    unresolved.add(target)
+                active[op] = _Transaction(op, item, op in unresolved)
+            else:
+                for candidate in _OPERATIONS:
+                    if data[1:3] == candidate.request[1:3]:
+                        unsupported_same_service.add(candidate)
+                        if data[3] == candidate.request[3]:
+                            unresolved.add(candidate)
         else:
-            op = _BY_REPLY.get(identifier)
-            if op is None:
+            if identifier not in _REPLY_IDS:
                 continue
             kind = data[0] & 0xC0
             open_before = open_streams.get(identifier, 0)
@@ -118,23 +147,22 @@ def import_d2_scan(path: Path) -> ScanReport:
                 open_streams[identifier] = open_before + 1
             elif kind == 0x40 and open_before:
                 open_streams[identifier] = open_before - 1
-            transaction = active.get(op.request[1])
-            if transaction is None:
-                continue
-            opener = bool(kind & 0x80)
-            negative = opener and data[1:4] == bytes((op.request[1], 0x7F, op.request[2]))
-            if negative and op.request[1] in unsupported_same_service:
-                # Negatives echo the service but omit the selector.
-                transaction.repeated = True
-            matches = negative or (opener and data[1:4] == op.positive)
-            # A completed last frame ends this stream. Unrelated later traffic is not its reply.
-            last_data = transaction.replies[-1][1][2] if transaction.replies else b""
-            continuing = bool(last_data) and not last_data[0] & 0x40
-            if kind == 0x80 and open_before and (matches or continuing):
-                # Continuations carry no selector and now have two possible origins.
-                transaction.repeated = True
-            if matches or continuing:
-                transaction.replies.append((number, frame))
+            for op, transaction in active.items():
+                if op.reply_id != identifier:
+                    continue
+                opener = bool(kind & 0x80)
+                negative = opener and data[1:4] == bytes((op.request[1], 0x7F, op.request[2]))
+                if negative and op in unsupported_same_service:
+                    # Negatives echo the service but omit the selector.
+                    transaction.repeated = True
+                matches = negative or (opener and data[1:4] == op.positive)
+                last_data = transaction.replies[-1][1][2] if transaction.replies else b""
+                continuing = bool(last_data) and not last_data[0] & 0x40
+                if kind == 0x80 and open_before and (matches or continuing):
+                    # Continuations carry no selector and now have two possible origins.
+                    transaction.repeated = True
+                if matches or (continuing and not opener):
+                    transaction.replies.append((number, frame))
     for transaction in active.values():
         transaction.finish(digest)
     return {

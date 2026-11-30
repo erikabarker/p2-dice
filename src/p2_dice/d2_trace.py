@@ -5,6 +5,8 @@ from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
 
+from p2_dice.tcm import TCM_REPLY_ID
+
 _DATA = rb"([A-Fa-f0-9]{2}(?:[ \t]+[A-Fa-f0-9]{2}){7})"
 _HS = re.compile(rb"CAN_HS[ \t]+(--->|<---)[ \t]+ID=([A-Fa-f0-9]{8})[ \t]+data=" + _DATA)
 _EXT = re.compile(rb"(->|<-) E id = ([A-Fa-f0-9]{8}) len = 8 data =\s*" + _DATA)
@@ -38,9 +40,9 @@ def _candump_records(lines: Iterator[bytes]) -> Iterator[tuple[bool, int, bytes]
         payload = bytes.fromhex(record[5].decode("ascii"))
         if record["raw_dlc"] and len(payload) != 8:
             raise ValueError("Expected eight data bytes before the raw DLC")
-        if identifier in (0x000FFFFE, 0x01000003, 0x00800021) and len(payload) != 8:
+        if identifier in (0x000FFFFE, 0x01000003, 0x00800021, TCM_REPLY_ID) and len(payload) != 8:
             raise ValueError("Expected eight data bytes for a D2 diagnostic frame")
-        if identifier in (0x01000003, 0x00800021) and record["direction"] == b"T":
+        if identifier in (0x01000003, 0x00800021, TCM_REPLY_ID) and record["direction"] == b"T":
             raise ValueError("Controller response marked as locally transmitted")
         yield identifier == 0x000FFFFE, identifier, payload
 

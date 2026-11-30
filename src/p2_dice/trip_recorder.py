@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from typing import TextIO
 
 from p2_dice.engine import _BulkLink, _engine_session
-from p2_dice.engine_reply import UnrecognizedObdFrame
+from p2_dice.engine_reply import ShortObdFragment, UnrecognizedObdFrame
 from p2_dice.snapshot import _collect, _pids
 
 COLUMNS: tuple[str, ...] = (
@@ -46,6 +46,12 @@ _FUEL_SIGNALS = (
     (0x06, "short_trim_b1_pct", 1, 100 / 128, -100),
     (0x07, "long_trim_b1_pct", 1, 100 / 128, -100),
 )
+MIXTURE_SIGNALS = (
+    (0x0F, "intake_c", 1, 1.0, -40),
+    (0x11, "throttle_pct", 1, 100 / 255, 0),
+    (0x15, "oxygen_2_voltage_v", 2, 0.005, 0),
+    (0x34, "oxygen_1_equivalence_ratio", 4, 1 / 32768, 0),
+)
 FUEL_FIELDS = (
     "fuel_system_1",
     "fuel_system_2",
@@ -63,6 +69,35 @@ _FUEL_STATES = {
 }
 
 
+# The remaining oxygen-sensor bytes encode trim (15) or current (34).
+_OXYGEN_VALUE_WIDTH = {0x15: 1, 0x34: 2}
+
+
+def signal_payload(frames: list[bytes], width: int, pid: int) -> tuple[str, bytes | None, bool]:
+    if not frames:
+        return "no_reply", None, False
+    if any(frame[3] == 0x7F for frame in frames):
+        status = (
+            "negative_response"
+            if all(frame[3] == 0x7F for frame in frames)
+            else "conflicting_reply"
+        )
+        return status, None, False
+    values: set[bytes] = set()
+    padded = False
+    for frame in frames:
+        data = frame[5:-1]
+        if width in (1, 2) and len(data) == 4 and not any(data[width:]):
+            padded = True
+            data = data[:width]
+        if len(data) != width:
+            return "invalid_length", None, padded
+        values.add(data[: _OXYGEN_VALUE_WIDTH.get(pid, width)])
+    if len(values) != 1:
+        return "conflicting_reply", None, padded
+    return "replied", values.pop(), padded
+
+
 def record_trip(
     link: _BulkLink,
     output: TextIO,
@@ -71,6 +106,7 @@ def record_trip(
     samples: int = 60,
     interval: float = 1.0,
     fuel_diagnostics: bool = False,
+    combined: bool = False,
     stop: Callable[[], bool] | None = None,
     on_row: Callable[[dict[str, str | float]], None] | None = None,
 ) -> None:
@@ -78,8 +114,18 @@ def record_trip(
         raise ValueError("source must be an ECU byte address other than tester 0xF1")
     if not 1 <= samples <= 10000 or not math.isfinite(interval) or not 1 <= interval <= 4:
         raise ValueError("samples must be 1..10000 and interval 1..4 seconds")
-    signals = _FUEL_SIGNALS if fuel_diagnostics else _SIGNALS
-    columns = (*COLUMNS[:3], *FUEL_FIELDS, *COLUMNS[-2:]) if fuel_diagnostics else COLUMNS
+    if fuel_diagnostics and combined:
+        raise ValueError("Choose only one recording profile")
+    signals = _SIGNALS
+    fields = COLUMNS[3:-2]
+    required = ("speed_kph", "fuel_rate_lph")
+    if fuel_diagnostics:
+        signals = _FUEL_SIGNALS
+        fields = required = FUEL_FIELDS
+    elif combined:
+        signals = (*_SIGNALS, *_FUEL_SIGNALS, *MIXTURE_SIGNALS)
+        fields = required = (*fields, *FUEL_FIELDS, *(name for _, name, *_ in MIXTURE_SIGNALS))
+    columns = (*COLUMNS[:3], *fields, *COLUMNS[-2:])
     writer = csv.DictWriter(output, fieldnames=columns)
     writer.writeheader()
     output.flush()
@@ -115,11 +161,14 @@ def record_trip(
                         tag,
                         request,
                         rejected=rejected if details["stage"] == "sample" else None,
+                        allow_fragment_pair=True,
                     )
                 finally:
                     if rejected:
-                        details[f"rejected_{pid:02X}"] = rejected[0].__notes__
-                tag += 1
+                        details[f"rejected_{pid:02X}"] = [
+                            note for error in rejected for note in error.__notes__
+                        ]
+                tag = (tag + 1) % 65536
                 record: dict[str, object] = {
                     "elapsed_s": monotonic() - started,
                     "request": request.hex(" "),
@@ -132,34 +181,23 @@ def record_trip(
                     for frame in frames
                     if frame[2] == source and not (frame[3] == 0x7F and frame[5] == 0x78)
                 ]
-                if pending and (source in pending or pid in (0x20, 0x40)):
+                if pending and (source in pending or pid in (0x20, 0x40) or rejected):
                     record["status"] = "response_pending"
                     raise TimeoutError(f"PID {pid:02X}: ECU response remains pending")
                 if rejected and not any(frame[3] == 0x41 for frame in selected):
-                    raise rejected[0]
-                if not selected:
-                    return None
-                if any(frame[3] == 0x7F for frame in selected):
-                    if any(frame[3] != 0x7F for frame in selected):
-                        record["status"] = "conflicting_reply"
-                        raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
-                    record["status"] = "negative_response"
-                    return None
-                values: set[bytes] = set()
-                for frame in selected:
-                    data = frame[5:-1]
-                    if size in (1, 2) and len(data) == 4 and not any(data[size:]):
-                        record["zero_fill_bytes"] = 4 - size
-                        data = data[:size]
-                    if len(data) != size:
-                        record["status"] = "invalid_length"
-                        raise ValueError(f"PID {pid:02X} requires {size} data bytes")
-                    values.add(data)
-                if len(values) != 1:
-                    record["status"] = "conflicting_reply"
+                    if not all(isinstance(error, ShortObdFragment) for error in rejected):
+                        raise rejected[0]
+                    if not selected:
+                        record["status"] = "invalid_reply"
+                        return None
+                status, data, padded = signal_payload(selected, size, pid)
+                record["status"] = status
+                if padded:
+                    record["zero_fill_bytes"] = 4 - size
+                if status == "invalid_length":
+                    raise ValueError(f"PID {pid:02X} requires {size} data bytes")
+                if status == "conflicting_reply":
                     raise ValueError(f"Conflicting PID {pid:02X} replies from selected ECU")
-                data = values.pop()
-                record["status"] = "replied"
                 return data
 
             supported: set[int] = set()
@@ -177,8 +215,12 @@ def record_trip(
                     raise ValueError(f"No supported-PID bitmap from selected ECU for {base:02X}")
                 supported.update(_pids(base, bitmap))
             row("support", {})
-            if fuel_diagnostics and not any(pid in supported for pid, *_ in signals):
-                raise ValueError("Selected ECU advertises none of the four fuel diagnostic PIDs")
+            if (combined or fuel_diagnostics) and not any(pid in supported for pid, *_ in signals):
+                if fuel_diagnostics:
+                    raise ValueError(
+                        "Selected ECU advertises none of the four fuel diagnostic PIDs"
+                    )
+                raise ValueError("No confirmed support for the combined road and fuel PIDs")
             for index in range(samples):
                 if stop is not None and stop():
                     break
@@ -203,7 +245,6 @@ def record_trip(
                             values[field] = _FUEL_STATES.get(state, f"Unrecognized (0x{state:02X})")
                     else:
                         values[name] = int.from_bytes(data, "big") * factor + offset
-                required = FUEL_FIELDS if fuel_diagnostics else ("speed_kph", "fuel_rate_lph")
                 row("ok" if all(key in values for key in required) else "partial", values)
                 if stop is not None and stop():
                     break
@@ -228,7 +269,11 @@ def main(argv: list[str] | None = None) -> int:
         help="selected ECU address, e.g. 0x12",
     )
     parser.add_argument("--samples", type=int, default=60)
-    parser.add_argument(
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument(
+        "--combined", action="store_true", help="record road and mixture signals together"
+    )
+    profile.add_argument(
         "--fuel-diagnostics",
         action="store_true",
         help="record fuel-system status, coolant and bank 1 trims",
@@ -264,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
                 samples=args.samples,
                 interval=args.interval,
                 fuel_diagnostics=args.fuel_diagnostics,
+                combined=args.combined,
             )
     except KeyboardInterrupt:
         print("Trip recording interrupted; existing rows retained.", file=sys.stderr)
