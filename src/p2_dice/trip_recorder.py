@@ -186,7 +186,7 @@ def record_trip(
                     for frame in frames
                     if frame[2] == source and not (frame[3] == 0x7F and frame[5] == 0x78)
                 ]
-                if pending and (source in pending or pid in (0x20, 0x40)):
+                if pending and (source in pending or pid in (0x20, 0x40) or rejected):
                     record["status"] = "response_pending"
                     raise TimeoutError(f"PID {pid:02X}: ECU response remains pending")
                 if rejected and not any(frame[3] == 0x41 for frame in selected):
@@ -220,8 +220,10 @@ def record_trip(
                     raise ValueError(f"No supported-PID bitmap from selected ECU for {base:02X}")
                 supported.update(_pids(base, bitmap))
             row("support", {})
-            if fuel_diagnostics and not any(pid in supported for pid, *_ in signals):
-                raise ValueError("Selected ECU advertises none of the four fuel diagnostic PIDs")
+            if (combined or fuel_diagnostics) and not any(pid in supported for pid, *_ in signals):
+                if fuel_diagnostics:
+                    raise ValueError("Selected ECU advertises none of the four fuel diagnostic PIDs")
+                raise ValueError("No confirmed support for the combined road and fuel PIDs")
             for index in range(samples):
                 if stop is not None and stop():
                     break

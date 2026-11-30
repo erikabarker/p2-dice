@@ -73,6 +73,25 @@ def test_fuel_profile_stops_if_none_of_its_signals_are_supported() -> None:
     assert not link.steps
 
 
+def test_combined_profile_stops_when_no_requested_signals_are_advertised() -> None:
+    link = snapshot_script([("01 00", response("41 00 80 00 00 00"))])
+    output = io.StringIO()
+    with pytest.raises(ValueError, match="No confirmed support"):
+        record_trip(link, output, source=0x12, samples=2, combined=True)
+    assert [row["status"] for row in rows(output)] == ["support", "error"]
+    assert not link.steps
+
+
+def test_fragment_with_foreign_pending_reply_stops_before_continuing() -> None:
+    mixed = packet(event(b"\x00")) + response("7f 01 78", 0x13)
+    link = snapshot_script([*support(), ("01 0d", mixed)])
+    output = io.StringIO()
+    with pytest.raises(TimeoutError, match="response remains pending"):
+        record_trip(link, output, source=0x12, samples=1)
+    assert json.loads(rows(output)[-1]["raw_json"])["0D"]["status"] == "response_pending"
+    assert not link.steps
+
+
 @pytest.mark.parametrize("close_status", [0, 1])
 def test_failed_sample_keeps_rejected_event_with_its_request(close_status: int) -> None:
     rejected = event(b"\xa5")
