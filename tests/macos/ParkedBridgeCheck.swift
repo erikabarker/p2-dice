@@ -23,6 +23,7 @@ struct ParkedBridgeCheck {
     let label = store.parkedReadLabel
     precondition(store.events == ["Started · \(label)", "\(label) · partial\nECM did not reply"])
     precondition(store.returnedAdapterForScan == nil)
+    store.adapters = 0
     store.run("parked-collect")
     while store.busy { try await Task.sleep(for: .milliseconds(10)) }
     precondition(store.events.last == "Collect parked results · partial\nECM did not reply")
@@ -31,6 +32,15 @@ struct ParkedBridgeCheck {
     store.run("parked-collect")
     while store.busy { try await Task.sleep(for: .milliseconds(10)) }
     precondition(store.returnedAdapterForScan == nil)
+    connected = true
+    store.adapters = 1
+    // Recovery can return a prior handoff receipt or a discovery that failed its evidence hash check.
+    for _ in 0..<2 {
+      store.run("parked-collect")
+      while store.busy { try await Task.sleep(for: .milliseconds(10)) }
+      precondition(store.returnedScan == Date(timeIntervalSinceReferenceDate: 0))
+      precondition(store.returnedAdapterForScan == nil)
+    }
     let freshStore = CaseStore()
     freshStore.reload()
     precondition(freshStore.returnedAdapterForScan == nil)

@@ -101,13 +101,14 @@ struct ScanOverviewCheck {
     }
     let date = try Date("2000-04-02T12:00:00Z", strategy: .iso8601)
     let ecmCapture = CaseData.Capture(module: "ECM", status: "dtcs_reported", response_can_id: "0x00800021",
-      trace_sha256: "synthetic", protocol: "volvo_d2", evidence: "imported_trace", identification: nil, dtcs: ["ECM-1234"])
+      trace_sha256: "synthetic", protocol: "volvo_d2", evidence: "imported_trace", identification: nil, dtcs: ["ECM-1234", "ECM-A1B2"])
     let later = ParkedControllerRead(started_at: date, operations: [
       .init(module: "ECM", status: "replied", summary: "", operation: "ecm_dtcs"),
       .init(module: "CEM", status: "replied", summary: "", operation: "cem_identification"),
       .init(module: "TCM", status: "no_reply", summary: "", operation: "tcm_fault_list")
     ], replies: [ecmCapture, rows[0].result!])
     precondition(check("ECM", code: "ECM-1234", read: later) == .present)
+    precondition(check("ECM", code: "ECM-a1b2", read: later) == .present)
     precondition(check("ECM", code: "ECM-ABCD", read: later) == .absent)
     precondition(check("ECM", code: "ECM-1234", date: "2002-01-01", read: later) == .noNewerRead)
     precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: later) == .noNewerRead)

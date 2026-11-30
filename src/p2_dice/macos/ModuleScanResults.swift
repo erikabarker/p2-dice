@@ -223,14 +223,15 @@ enum ShopCodeStatus: String {
     case "replied": break
     default: return .incomplete
     }
+    let historicalCode = entry.code.uppercased()
     guard entry.module == "ECM", faultRead.read == .ecm,
-      entry.code.range(of: #"^ECM-[0-9A-F]{4}$"#, options: .regularExpression) != nil else { return .incomplete }
+      historicalCode.range(of: #"^ECM-[0-9A-F]{4}$"#, options: .regularExpression) != nil else { return .incomplete }
     let replies = read.replies.filter { $0.module == entry.module }
     guard replies.count == 1, let reply = replies.first, D2Read.ecm.validatedReply(reply) != nil,
       reply.response_can_id?.lowercased() == "0x00800021", let codes = reply.dtcs,
       codes.allSatisfy({ $0.range(of: #"^ECM-[0-9A-F]{4}$"#, options: .regularExpression) != nil })
     else { return .incomplete }
-    return codes.contains(entry.code) ? .present : .absent
+    return codes.contains(historicalCode) ? .present : .absent
   }
 }
 

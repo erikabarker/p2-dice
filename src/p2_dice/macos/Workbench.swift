@@ -360,7 +360,7 @@ struct Workbench: View {
     .onChange(of: store.busy) { _, busy in
       guard scanStarted && !busy else { return }
       scanStarted = false
-      if let date = store.lastControllerRead?.started_at, date != previousScan || store.returnedAdapterForScan == date {
+      if let date = store.lastControllerRead?.started_at, date != previousScan || store.returnedScan == date {
         reloadShopHistory()
         scanResults = true
       } else if let time = store.data?.last_parked_session?.time, time != previousEmissions {
