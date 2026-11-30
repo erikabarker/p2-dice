@@ -31,8 +31,9 @@ def _completion(raw: dict[str, object], pid: str, row_end: float) -> float | Non
 class _SpeedBand:
     seconds: float = 0
     distance_km: float = 0
+    paired_km: float = 0
+    fuel_complete: bool = True
     fuel_l: float = 0
-    fuel_seconds: float = 0
     load_seconds: float = 0
     load_sum: float = 0
 
@@ -41,8 +42,8 @@ class _SpeedBand:
             "lower_mph": mph,
             "seconds": self.seconds,
             "distance_km": self.distance_km,
-            "us_gal_per_100_mi": 100 * self.fuel_l / self.distance_km * 1.609344 / 3.785411784
-            if self.seconds == self.fuel_seconds
+            "us_gal_per_100_mi": 100 * self.fuel_l / self.paired_km * 1.609344 / 3.785411784
+            if self.fuel_complete and self.paired_km
             else None,
             "mean_load_pct": self.load_sum / self.load_seconds if self.load_seconds else None,
             "load_seconds": self.load_seconds,
@@ -60,7 +61,8 @@ def trip_efficiency(
     previous_fuel_time: float | None = None
     bands: dict[int, _SpeedBand] = {}
     distance = fuel = covered = fuel_covered = idle = idle_fuel = skipped = 0.0
-    idle_fuel_complete = True
+    paired_km = 0.0
+    fuel_complete = idle_fuel_complete = True
     support_seen = False
     terminal = False
     gaps = samples = 0
@@ -140,7 +142,8 @@ def trip_efficiency(
                     stopped = speed == start_speed == 0
                     if stopped:
                         idle += dt
-                    liters = None
+                    paired_seconds = 0.0
+                    pair_km = liters = 0.0
                     if (
                         rate is not None
                         and start_rate is not None
@@ -150,25 +153,39 @@ def trip_efficiency(
                         < fuel_time - previous_fuel_time
                         <= max_gap_s + max(math.ulp(fuel_time), math.ulp(previous_fuel_time))
                     ):
-                        fuel_covered += dt
-                        liters = (rate / 2 + start_rate / 2) * (
-                            (fuel_time - previous_fuel_time) / 3600
-                        )
-                        fuel += liters
-                        if stopped:
-                            idle_fuel += liters
-                    elif stopped:
-                        idle_fuel_complete = False
+                        left, right = max(start, previous_fuel_time), min(timestamp, fuel_time)
+                        if right > left:
+                            paired_seconds = right - left
+                            # For linear interpolation, the midpoint gives the interval mean.
+                            speed_weight = (left - start + paired_seconds / 2) / dt
+                            fuel_weight = (left - previous_fuel_time + paired_seconds / 2) / (
+                                fuel_time - previous_fuel_time
+                            )
+                            pair_hours = paired_seconds / 3600
+                            pair_km = (
+                                start_speed + (speed - start_speed) * speed_weight
+                            ) * pair_hours
+                            liters = (start_rate + (rate - start_rate) * fuel_weight) * pair_hours
+                            paired_km += pair_km
+                            fuel += liters
+                            fuel_covered += paired_seconds
+                    if not paired_seconds:
+                        fuel_complete = False
+                    if stopped:
+                        idle_fuel += liters
+                        if paired_seconds < dt:
+                            idle_fuel_complete = False
                     # Crossing a boundary gives no measured time within either speed range.
                     for lower in range(50, 75, 5):
                         lo, hi = lower * 1.609344, (lower + 5) * 1.609344
                         if lo <= start_speed < hi and lo <= speed < hi:
                             band = bands.setdefault(lower, _SpeedBand())
                             band.seconds += dt
-                            band.distance_km += (speed + start_speed) / 2 * hours
-                            if liters is not None:
-                                band.fuel_l += liters
-                                band.fuel_seconds += dt
+                            band.distance_km += (speed / 2 + start_speed / 2) * hours
+                            band.paired_km += pair_km
+                            band.fuel_l += liters
+                            if not paired_seconds:
+                                band.fuel_complete = False
                             if previous_load is not None and load is not None:
                                 band.load_sum += (previous_load + load) / 2 * dt
                                 band.load_seconds += dt
@@ -180,13 +197,9 @@ def trip_efficiency(
     if not covered and not allow_incomplete:
         raise ValueError("need two speed readings within the maximum gap")
     complete = (
-        bool(covered)
-        and not gaps
-        and not terminal
-        and not capture_incomplete
-        and fuel_covered == covered
+        bool(covered) and not gaps and not terminal and not capture_incomplete and fuel_complete
     )
-    mpg = distance / fuel * (3.785411784 / 1.609344) if fuel and complete else None
+    mpg = paired_km / fuel * (3.785411784 / 1.609344) if fuel and complete else None
     if not all(math.isfinite(v) for v in (covered, skipped, distance, fuel, mpg or 0)):
         raise ValueError("samples exceed numerical range")
     return {

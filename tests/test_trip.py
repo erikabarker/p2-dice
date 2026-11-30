@@ -38,6 +38,8 @@ def test_combined_coverage_uses_real_query_completion_times(
         assert report["fuel_l"] is None
     else:
         assert report["fuel_l"] == pytest.approx(fuel_liters)
+        assert report["fuel_covered_s"] == 3
+        assert report["us_mpg"] == pytest.approx(10 * 3.785411784 / 1.609344)
 
 
 def test_highway_comparison_uses_only_observed_intervals_in_each_band(tmp_path: Path) -> None:

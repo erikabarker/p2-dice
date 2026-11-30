@@ -28,7 +28,9 @@ signals can lengthen the interval between speed readings. Missing values stay
 blank and a combined row is partial if any selected field is missing. Find it
 with the other road recordings in Trips. The live distance and saved summaries
 use the speed request's completion time to test gaps. Measured MPG also requires
-direct fuel rate and uses the time between fuel replies for the fuel volume.
+direct fuel rate. Fuel coverage counts the time spanned by both signals in each
+pair of cycles. MPG uses distance and fuel over those same intervals. Total
+observed distance can cover more time when speed and fuel readings are offset.
 
 The highway comparison groups observed intervals from 50 to under 75 mph in
 5 mph ranges. Both endpoint speeds must fall in the same range, at most five
