@@ -12,7 +12,7 @@ import Foundation
     precondition(empty.isEmpty)
     let json = """
       [{"id":"sample","title":"Noise","region":"unlocated","location":"Location unknown",
-        "observation":"Sound heard","observedOn":"2025-01-01","nextCheck":"Compare sources",
+        "evidenceType":"shopReport","observation":"Sound heard","observedOn":"2025-01-01","nextCheck":"Compare sources",
         "hypotheses":[{"title":"Trim vibration","basis":"Reported with movement"}],
         "sources":[{"title":"Inspection","path":"note.md"}]}]
       """
@@ -21,6 +21,7 @@ import Foundation
     let findings = try MapFinding.load(in: caseDirectory)
     precondition(findings.count == 1 && FindingRegion(rawValue: findings[0].region) == nil)
     precondition(findings[0].hypotheses[0].likelihood == nil)
+    precondition(findings[0].evidenceLabel == "Shop report")
 
     let inside = caseDirectory.appendingPathComponent("note.md")
     let outside = temp.appendingPathComponent("other.md")
@@ -29,7 +30,11 @@ import Foundation
     let symlink = caseDirectory.appendingPathComponent("linked.md")
     try manager.createSymbolicLink(at: symlink, withDestinationURL: outside)
     precondition(findings[0].sources[0].previewURL(in: caseDirectory) == inside.resolvingSymlinksInPath())
-    for path in ["../other.md", "linked.md", outside.path, "missing.jpg", "map-findings.json"] {
+    let receipt = caseDirectory.appendingPathComponent("sensor.json")
+    try Data("{}".utf8).write(to: receipt)
+    try Data().write(to: caseDirectory.appendingPathComponent("script.sh"))
+    precondition(MapFinding.Source(title: "Report", path: "sensor.json").previewURL(in: caseDirectory) != nil)
+    for path in ["../other.md", "linked.md", outside.path, "missing.jpg", "script.sh"] {
       precondition(MapFinding.Source(title: "Reference", path: path).previewURL(in: caseDirectory) == nil)
     }
   }

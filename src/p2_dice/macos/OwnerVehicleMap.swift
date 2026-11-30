@@ -67,6 +67,7 @@ struct OwnerVehicleMap: View {
   let showController: (String) -> Void
   let showComponent: (String) -> Void
   let showLamp: (String) -> Void
+  var showElectrical: ((String) -> Void)? = nil
 
   @MapState private var inspections: [MapFinding] = []
   @MapState private var selectedID: String?
@@ -199,7 +200,7 @@ struct OwnerVehicleMap: View {
   @ViewBuilder private func information(_ focus: MapFocus) -> some View {
     switch focus {
     case .inspection(let item):
-      Text("Observed · " + item.observedOn).font(.headline)
+      Text(item.evidenceLabel + " · " + item.observedOn).font(.headline)
       Text(item.observation)
       if !item.hypotheses.isEmpty {
         Text("Possible causes").font(.headline)
@@ -219,6 +220,9 @@ struct OwnerVehicleMap: View {
           Button { preview = file } label: { Label(source.title, systemImage: "doc.text.magnifyingglass") }
             .disabled(file == nil)
         }
+      }
+      if let term = item.electricalSearch, !term.isEmpty, let showElectrical {
+        Button("Trace electrical circuit") { detail = nil; showElectrical(term) }
       }
       if let part = item.component, data?.wiring?.components?.contains(where: { $0.id == part }) == true {
         Button("View component") { detail = nil; showComponent(part) }
