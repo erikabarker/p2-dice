@@ -396,9 +396,15 @@ struct Workbench: View {
                           lastControllerRead: store.lastControllerRead,
                           recordDrive: postScanRecordingSource.map { source in
                             {
-                              guard postScanRecordingSource == source else { return }
+                              guard postScanRecordingSource == source else { return "Recorder did not start. Check the DiCE connection." }
                               store.startTrip(source, profile: .combined)
-                              if store.tripActive { scanResults = false; mode = "Overview" }
+                              guard store.tripActive else {
+                                return store.liveTrip.state.hasPrefix("Could not start") ? store.liveTrip.state
+                                  : "Recorder did not start. Check the DiCE connection."
+                              }
+                              scanResults = false
+                              mode = "Overview"
+                              return nil
                             }
                           })
       }
@@ -440,7 +446,7 @@ struct Workbench: View {
   private var postScanRecordingSource: String? {
     guard !store.busy, !store.tripActive, store.adapters == 1, store.recognizedVehicle != .differentVehicle,
       let read = store.lastControllerRead, read.started_at == store.returnedAdapterForScan,
-      let source = store.data?.recordingSource, store.tripSources.contains(source) else { return nil }
+      let source = store.data?.recordingSource(afterDiscovery: store.returnedDiscovery), store.tripSources.contains(source) else { return nil }
     return source
   }
 

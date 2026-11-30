@@ -196,12 +196,15 @@ enum ShopCodeStatus: String {
     day.timeZone = TimeZone(secondsFromGMT: -12 * 3600)
     day.dateFormat = "yyyy-MM-dd"
     day.isLenient = false
-    if entry.date.range(of: #"^\d{4}-\d{2}-\d{2}T"#, options: .regularExpression) != nil,
-      let reported = caseTimestamp(entry.date) {
-      guard reported < read.started_at else { return .noNewerRead }
+    let calendarDay = String(entry.date.prefix(10))
+    guard let reportedDay = day.date(from: calendarDay), day.string(from: reportedDay) == calendarDay
+    else { return .noNewerRead }
+    if entry.date == calendarDay {
+      guard day.string(from: read.started_at) > calendarDay else { return .noNewerRead }
     } else {
-      guard let reported = day.date(from: entry.date), day.string(from: reported) == entry.date,
-        day.string(from: read.started_at) > entry.date else { return .noNewerRead }
+      let timestamp = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:[.][0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"#
+      guard entry.date.range(of: timestamp, options: .regularExpression) != nil,
+        let reported = caseTimestamp(entry.date), reported < read.started_at else { return .noNewerRead }
     }
     let operations = read.operations.filter { $0.module == entry.module }
     let faults = operations.filter { $0.read == .ecm || $0.read == .tcmFaults }
@@ -254,7 +257,8 @@ struct ModuleScanResults: View {
   let reports: [ReportArchive.ShopReport]
   let reportError: String?
   var lastControllerRead: ParkedControllerRead?
-  var recordDrive: (() -> Void)? = nil
+  var recordDrive: (() -> String?)? = nil
+  @ScanState private var recordingError: String?
   @ScanState private var compareCodes = false
   @ScanState private var codeSearch = ""
   @Environment(\.dismiss) private var dismiss
@@ -265,10 +269,11 @@ struct ModuleScanResults: View {
         Text("Module scan results").font(.title2.bold())
         Spacer()
         if let recordDrive {
-          Button("Record a drive", action: recordDrive).buttonStyle(.borderedProminent)
+          Button("Record a drive") { recordingError = recordDrive() }.buttonStyle(.borderedProminent)
         }
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }
+      if let recordingError { Text(recordingError).foregroundStyle(.orange) }
       if !data.scan_batches.isEmpty || !data.individualD2Reads.isEmpty {
         Text(
           data.namedD2Replies.isEmpty
