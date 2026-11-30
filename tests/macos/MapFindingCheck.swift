@@ -23,6 +23,13 @@ import Foundation
     precondition(findings[0].hypotheses[0].likelihood == nil)
     precondition(findings[0].evidenceLabel == "Shop report")
 
+    let duplicate = "[" + [String(json.dropFirst().dropLast()), String(json.dropFirst().dropLast())].joined(separator: ",") + "]"
+    try Data(duplicate.utf8).write(to: file)
+    do {
+      _ = try MapFinding.load(in: caseDirectory)
+      preconditionFailure("Expected duplicate finding identifiers to be rejected")
+    } catch DecodingError.dataCorrupted { }
+
     let inside = caseDirectory.appendingPathComponent("note.md")
     let outside = temp.appendingPathComponent("other.md")
     try Data().write(to: inside)
