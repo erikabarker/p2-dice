@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_engine import _RELEASE, ScriptedLink, packet
+from test_engine import _RELEASE, ScriptedLink, event, packet
 from test_snapshot import response, snapshot_script
 
 from p2_dice.discover import main, read_capabilities
@@ -249,3 +249,16 @@ def test_optional_position_evidence_does_not_invalidate_support_pages(
     read = result["oxygen_positions"][0]
     assert (read["status"], read["positions"]) == (status, [])
     assert not link.steps
+
+
+def test_rejected_optional_event_preserves_completed_capabilities() -> None:
+    link = snapshot_script(
+        [("01 00", response("41 00 00 00 20 00")), ("01 13", packet(event(b"x")))]
+    )
+    result = read_capabilities(link)
+    assert result["status"] == "complete"
+    assert "oxygen_positions_error" in result
+    assert "rejected DiCE event" in result["oxygen_positions_error"]
+    assert "oxygen_positions" not in result
+    assert result["sources"][0]["pages"]["00"]["supported_pids"] == ["13"]
+    assert link.writes[-4:] == _RELEASE
