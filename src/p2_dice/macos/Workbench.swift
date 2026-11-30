@@ -50,6 +50,8 @@ struct Workbench: View {
   @ViewState private var commands = false
   @ViewState private var scanStarted = false
   @ViewState private var driveHistory = false
+  @ViewState private var selectedDrive: CaseData.Trip?
+  @ViewState private var emissionsSummary = false
   @ViewState private var electricalChecks = false
   @ViewState private var electricalSearch = ""
   @ViewState private var driveReport: URL?
@@ -128,7 +130,7 @@ struct Workbench: View {
         }
         Menu {
           Button("Scan parked car…") { controllerRead = true }.disabled(!canScan)
-          Button("Electrical checks…") { openElectrical("") }
+          if mode != "Overview" { Button("Electrical checks…") { openElectrical("") } }
           Button("Service commands…") { commands = true }
           Button("Repair history") { repairs = true }
           Button("Scan reports") { reports = true }
@@ -293,14 +295,27 @@ struct Workbench: View {
     .sheet(isPresented: $electricalChecks) {
       ElectricalChecks(store: store, initialSearch: electricalSearch)
     }
+    .sheet(isPresented: $emissionsSummary) {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          Text("Parked emissions check").font(.title2.bold())
+          Spacer()
+          Button("Done") { emissionsSummary = false }
+        }
+        if let attempt = store.data?.last_parked_session {
+          Text(caseTimestamp(attempt.time)?.formatted() ?? attempt.time).foregroundStyle(.secondary)
+          Text(attempt.summary).textSelection(.enabled)
+        }
+      }.padding(20).frame(minWidth: 440)
+    }
     .sheet(isPresented: $driveHistory) {
       VStack(alignment: .leading, spacing: 12) {
         HStack {
-          Text("Saved drives").font(.title2.bold())
+          Text(selectedDrive == nil ? "Saved drives" : "Drive recording").font(.title2.bold())
           Spacer()
           Button("Done") { driveHistory = false }
         }
-        ScrollView { if let data = store.data { TripArchive(data: data) } }
+        ScrollView { if let data = store.data { TripArchive(data: data, selected: selectedDrive) } }
       }.padding(20).frame(minWidth: 500, minHeight: 400)
     }
     .sheet(isPresented: $commands) { ServiceCommands(store: store) }
@@ -417,7 +432,7 @@ struct Workbench: View {
             Text(store.tripActive ? "Recording your drive" : store.connectionLabel).font(.title2.bold())
             if store.tripActive {
               if let reading = store.liveTrip.lastVehicleReading {
-                Text("Last vehicle reading at \(reading.formatted(date: .omitted, time: .standard))")
+                Text("Last sample with readings at \(reading.formatted(date: .omitted, time: .standard))")
                   .foregroundStyle(.secondary)
               } else { Text("Waiting for the car to answer").foregroundStyle(.secondary) }
             } else if store.adapters == 0 {
@@ -440,14 +455,12 @@ struct Workbench: View {
                 } else { mode = "Trips" }
               }
             }
-          } else if store.data?.lastDrive != nil {
-            Button("Review last drive") { openLastDrive() }.buttonStyle(.borderedProminent)
           }
         }.controlSize(.large)
         if scanStarted { ProgressView("Reading controllers…").controlSize(.small) }
         if !scanFeedback.isEmpty { Text(scanFeedback).textSelection(.enabled) }
         if !store.tripActive, store.liveTrip.state.hasPrefix("Incomplete") || store.liveTrip.state.hasPrefix("Could not start") {
-          Label(store.liveTrip.state.hasPrefix("Could not start") ? "Couldn’t start the drive recorder. See the activity log." : "Recording interrupted. Open saved drives to see what was captured.", systemImage: "exclamationmark.circle")
+          Label(store.liveTrip.lastVehicleReading == nil ? "Recorder stopped before any readings arrived. See the activity log." : "Recording interrupted. See the activity log.", systemImage: "exclamationmark.circle")
             .foregroundStyle(.orange).textSelection(.enabled)
         }
         Divider()
@@ -484,22 +497,27 @@ struct Workbench: View {
             } else { Text("No saved drives yet.").foregroundStyle(.secondary) }
             Divider()
             Text("Last parked scan").font(.title3.bold())
-            if let read = store.lastControllerRead {
+            if let attempt = store.data?.last_parked_session, attempt.isNewer(than: store.lastControllerRead) {
+              Text(caseTimestamp(attempt.time)?.formatted() ?? attempt.time).foregroundStyle(.secondary)
+              Text("Engine emissions check").font(.callout)
+              Button("View emissions results") { emissionsSummary = true }
+            } else if let read = store.lastControllerRead {
               Text(read.started_at.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
               let count = Set(read.operations.filter { $0.status == "replied" }.map(\.module)).count
               Text(count == 1 ? "1 controller answered" : "\(count) controllers answered")
-            } else if let attempt = store.data?.last_parked_session {
-              Text(attempt.summary).font(.callout)
+              Button("View scan results") { reloadShopHistory(); scanResults = true }.disabled(store.data == nil)
             } else { Text("No parked scan saved yet.").foregroundStyle(.secondary) }
-            Button("View scan results") { reloadShopHistory(); scanResults = true }.disabled(store.data == nil)
           }.frame(width: 240, alignment: .leading)
         }
         Divider()
         HStack {
           Button("Ask about my car…") { agent = true }
+          Button("Electrical checks") { openElectrical("") }
           Button("Repair history") { repairs = true }
           Spacer()
-          Button("All drives") { driveHistory = true }
+          if driveReport != nil || (store.data?.trips.count ?? 0) > 1 {
+            Button("All drives") { selectedDrive = nil; driveHistory = true }
+          }
         }
         DisclosureGroup("Activity log", isExpanded: $activityExpanded) { activity.frame(height: 155) }
       }.padding(24).frame(maxWidth: 1450, alignment: .leading)
@@ -512,8 +530,13 @@ struct Workbench: View {
   }
 
   private func openLastDrive() {
-    if let driveReport { sheet = SheetPage(url: driveReport, number: 1) }
-    else { driveHistory = true }
+    if let url = driveReport, (PDFDocument(url: url)?.pageCount ?? 0) > 0 {
+      sheet = SheetPage(url: url, number: 1)
+    } else {
+      driveReport = nil
+      selectedDrive = store.data?.lastDrive
+      driveHistory = true
+    }
   }
 
   private func reloadShopHistory() {

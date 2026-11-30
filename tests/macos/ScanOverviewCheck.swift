@@ -1,16 +1,40 @@
 import Foundation
+import PDFKit
 
 @main
 struct ScanOverviewCheck {
-  static func main() throws {
+  @MainActor static func main() throws {
     let data = try JSONDecoder().decode(
       CaseData.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
     let settings = URL(fileURLWithPath: CommandLine.arguments[1])
-    precondition(data.lastDrive?.name.hasSuffix(".partial") == true)
-    precondition(data.lastDrive?.recordingDate == (try? Date("2001-01-02T12:00:00Z", strategy: .iso8601)))
-    precondition(data.lastDrive?.reportURL(settings: settings)?.lastPathComponent == "findings.pdf")
-    precondition(data.trips.last?.reportURL(settings: settings) == nil)
+    let caseFolder = settings.deletingLastPathComponent()
+    let document = PDFDocument()
+    document.insert(PDFPage(), at: 0)
+    precondition(document.write(to: caseFolder.appendingPathComponent("findings.pdf")))
+    precondition(document.write(to: caseFolder.deletingLastPathComponent().appendingPathComponent("outside.pdf")))
+    precondition(data.lastDrive?.name == "legacy.csv")
+    precondition(data.trips.first?.recordingDate == (try? Date("2001-01-02T12:00:00Z", strategy: .iso8601)))
+    precondition(data.trips.first?.reportURL(settings: settings)?.lastPathComponent == "findings.pdf")
+    precondition(data.lastDrive?.reportURL(settings: settings) == nil)
+    try Data().write(to: caseFolder.appendingPathComponent("findings.pdf"))
+    precondition(data.trips.first?.reportURL(settings: settings) == nil)
     precondition(data.recordingSource == "0x12")
+    var base = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as! [String: Any]
+    base["discoveries"] = []
+    func withSensors(_ sources: [String]) throws -> CaseData {
+      let readings = sources.flatMap { source in ["0C", "0D", "10"].map { pid in
+        ["source": source, "pid": pid, "label": "Reading", "unit": "", "status": "replied", "value": 1] as [String: Any]
+      }}
+      base["sensor_evidence"] = [["time": "2000-01-01T00:00:00Z", "source_file": "sample", "status": "ok", "readings": readings]]
+      return try JSONDecoder().decode(CaseData.self, from: JSONSerialization.data(withJSONObject: base))
+    }
+    let store = CaseStore()
+    store.data = try withSensors(["0x12"])
+    precondition(store.data?.recordingSource == "0x12" && store.tripSources == ["0x12"])
+    store.data = try withSensors(["0x12", "0x23"])
+    precondition(store.data?.recordingSource == nil && store.tripSources == ["0x12", "0x23"])
+    let control = ParkedControllerRead(started_at: Date(timeIntervalSince1970: 0), operations: [], replies: [])
+    precondition(CaseData.ParkedSession(time: "2001-01-02T12:00:00Z", summary: "", status: "").isNewer(than: control))
     let batch = data.scan_batches[0]
     precondition(batch.name == "mixed.log" && batch.data.trace_sha256 == "first")
     let rows = batch.data.transactions

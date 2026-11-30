@@ -198,6 +198,7 @@ struct TripView: View {
 
 struct TripArchive: View {
   let data: CaseData
+  var selected: CaseData.Trip? = nil
   @AppStorage("TripMetricUnits") private var metric = false
 
   var body: some View {
@@ -205,7 +206,7 @@ struct TripArchive: View {
       if data.trips.isEmpty && data.fills.isEmpty {
         Text("No saved drives yet.").foregroundStyle(.secondary)
       }
-      ForEach(Array(data.trips.reversed().enumerated()), id: \.offset) { _, trip in
+      ForEach(Array((selected.map { [$0] } ?? Array(data.trips.reversed())).enumerated()), id: \.offset) { _, trip in
         let summary = trip.summary
         GroupBox {
           VStack(alignment: .leading, spacing: 7) {
@@ -230,7 +231,7 @@ struct TripArchive: View {
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      if !data.fills.isEmpty {
+      if selected == nil && !data.fills.isEmpty {
         Text("Between fill-ups").font(.headline)
         ForEach(Array(data.fills.enumerated()), id: \.offset) { _, fill in
           Text(
