@@ -412,8 +412,10 @@ struct Workbench: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(store.tripActive ? "Recording your drive" : store.connectionLabel).font(.title2.bold())
             if store.tripActive {
-              Text(store.liveTrip.samples == 0 ? "Waiting for the first readings" :
-                "\(store.liveTrip.samples) samples received").foregroundStyle(.secondary)
+              if let reading = store.liveTrip.lastVehicleReading {
+                Text("Last vehicle reading at \(reading.formatted(date: .omitted, time: .standard))")
+                  .foregroundStyle(.secondary)
+              } else { Text("Waiting for the car to answer").foregroundStyle(.secondary) }
             } else if store.adapters == 0 {
               Text("Plug DiCE into your XC70 and connect its USB cable to this Mac.")
                 .foregroundStyle(.secondary)

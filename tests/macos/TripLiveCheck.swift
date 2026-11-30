@@ -21,6 +21,10 @@ import Foundation
     precondition(live.coveredSeconds == 3 && live.rpmCoverage == 2)
     precondition(live.stoppedRunningSeconds == 2 && abs(live.distanceKm - 0.01) < 1e-8)
     precondition(live.samples == 5 && live.latest?.speed_kph == nil)
+    let previousReading = live.lastVehicleReading
+    precondition(previousReading != nil)
+    live.receive(try sample(#"{"status":"partial","timestamp_utc":"2026-01-01T00:00:21Z","elapsed_s":21,"signal_status":{"0D":"unanswered"}}"#))
+    precondition(live.lastVehicleReading == previousReading)
     var combined = TripLive(profile: .combined)
     for text in [
       #"{"status":"partial","timestamp_utc":"2026-01-01T00:00:07Z","elapsed_s":7,"speed_elapsed_s":1,"speed_kph":50}"#,
