@@ -47,7 +47,9 @@ private enum MapFocus: Identifiable {
       case "left mirror": center = (0.33, 0.92)
       case "right mirror": center = (0.33, 0.08)
       case "tailgate":
-        guard lamp.code == "STOP_CENTER" else { return nil }
+        if lamp.code != "STOP_CENTER" {
+          return CGRect(x: 0.90, y: 0.30, width: 0.08, height: 0.40)
+        }
         center = (0.93, 0.5)
       default: return nil
       }
@@ -68,6 +70,7 @@ struct OwnerVehicleMap: View {
   let showComponent: (String) -> Void
   let showLamp: (String) -> Void
   var showElectrical: ((String) -> Void)? = nil
+  var revision = 0
 
   @MapState private var inspections: [MapFinding] = []
   @MapState private var selectedID: String?
@@ -118,19 +121,6 @@ struct OwnerVehicleMap: View {
           .overlay {
             GeometryReader { g in
               let w = g.size.width, h = g.size.height
-              ForEach(otherMarkers) { option in
-                if let rect = option.bounds {
-                  Button {
-                    selectedID = option.id
-                    detail = option
-                  } label: {
-                    Image(systemName: "circle.fill").font(.system(size: 8))
-                      .foregroundStyle(option.isRegion ? Color.orange : Color.accentColor)
-                      .frame(width: 26, height: 26).contentShape(Circle())
-                  }.buttonStyle(.plain).position(x: w * rect.midX, y: h * rect.midY)
-                    .accessibilityLabel(option.title).help(option.title)
-                }
-              }
               if let focus = selection, let rect = focus.bounds {
                 let tint: Color = focus.isRegion ? .orange : .accentColor
                 Button { detail = focus } label: {
@@ -143,6 +133,19 @@ struct OwnerVehicleMap: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain).position(x: w * rect.midX, y: h * rect.midY)
                   .accessibilityLabel("Inspect " + focus.location)
+              }
+              ForEach(otherMarkers) { option in
+                if let rect = option.bounds {
+                  Button {
+                    selectedID = option.id
+                    detail = option
+                  } label: {
+                    Image(systemName: "circle.fill").font(.system(size: 8))
+                      .foregroundStyle(option.isRegion ? Color.orange : Color.accentColor)
+                      .frame(width: 26, height: 26).contentShape(Circle())
+                  }.buttonStyle(.plain).position(x: w * rect.midX, y: h * rect.midY)
+                    .accessibilityLabel(option.title).help(option.title)
+                }
               }
             }
           }
@@ -161,15 +164,8 @@ struct OwnerVehicleMap: View {
         }.buttonStyle(.plain).accessibilityHint("Opens the location and its evidence")
       }
       if let loadError { Text(loadError).font(.caption).foregroundStyle(.secondary) }
-    }.task(id: settingsPath) {
-      do {
-        inspections = try directory.map(MapFinding.load(in:)) ?? []
-        loadError = nil
-      } catch {
-        inspections = []
-        loadError = "Saved map findings could not be opened."
-      }
-    }
+    }.task(id: settingsPath) { reload() }
+    .onChange(of: revision) { _, _ in reload() }
     .sheet(item: $detail) { focus in
       VStack(alignment: .leading, spacing: 14) {
         HStack {
@@ -185,6 +181,16 @@ struct OwnerVehicleMap: View {
         }
       }.padding(22).frame(width: 480, height: 420)
         .quickLookPreview($preview)
+    }
+  }
+
+  private func reload() {
+    do {
+      inspections = try directory.map(MapFinding.load(in:)) ?? []
+      loadError = nil
+    } catch {
+      inspections = []
+      loadError = "Saved map findings could not be opened. " + error.localizedDescription
     }
   }
 
