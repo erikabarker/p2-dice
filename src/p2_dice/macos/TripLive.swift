@@ -36,6 +36,7 @@ struct TripLive {
   var state = "Ready"
   var profile = TripProfile.road
   private(set) var latest: TripSample?
+  private(set) var lastVehicleReading: Date?
   private(set) var recent: [TripSample] = []
   private(set) var distanceKm = 0.0
   private(set) var coveredSeconds = 0.0
@@ -48,6 +49,11 @@ struct TripLive {
     recent.append(row)
     if row.measured {
       samples += 1
+      if row.signal_status?.values.contains("replied") == true
+        || [row.speed_kph, row.rpm, row.load_pct, row.maf_gps, row.fuel_rate_lph,
+            row.coolant_c, row.short_trim_b1_pct, row.long_trim_b1_pct].contains(where: { $0 != nil }) {
+        lastVehicleReading = row.timestamp
+      }
       if let prev = latest, prev.measured {
         let speedStart = prev.speed_elapsed_s ?? prev.elapsed_s
         let speedEnd = row.speed_elapsed_s ?? row.elapsed_s
