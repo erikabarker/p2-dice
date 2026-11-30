@@ -223,6 +223,12 @@ struct CaseData: Decodable {
       let status: String
       let error, cleanup_error, usb_close_error: String?
       let sources: [Source]
+      struct OxygenPositionRead: Decodable {
+        let source_address, status: String
+        let positions: [String]
+      }
+      let oxygen_positions: [OxygenPositionRead]?
+      let oxygen_positions_error: String?
     }
     let name: String
     let data: Body
@@ -290,6 +296,15 @@ struct CaseData: Decodable {
         }
         lines.append("\(row.source_address) · \(signals.joined(separator: ", "))")
       }
+      if let error = report.oxygen_positions_error {
+        lines.append("Oxygen-sensor positions unavailable · \(error)")
+      }
+      for reading in report.oxygen_positions ?? [] {
+        let result = reading.status == "replied"
+          ? (reading.positions.isEmpty ? "No positions reported" : reading.positions.joined(separator: " · "))
+          : reading.status.replacingOccurrences(of: "_", with: " ")
+        lines.append("\(reading.source_address) · Reported oxygen-sensor positions · \(result)")
+      }
     }
     for batch in scan_batches {
       for tx in batch.data.transactions {
@@ -307,6 +322,13 @@ struct CaseData: Decodable {
 final class CaseStore: ObservableObject {
   @Published var data: CaseData?
   @Published var lastControllerRead: ParkedControllerRead?
+  private(set) var returnedScan: Date?
+  @Published private(set) var returnedAdapterForScan: Date?
+  private(set) var returnedDiscovery: String?
+  private let adapterCount: () -> Int?
+
+  init(adapterCount: @escaping () -> Int? = diceCount) { self.adapterCount = adapterCount }
+
   @Published var events: [String] = []
   @Published var busy = false
   @Published var agentReply = ""
@@ -326,9 +348,10 @@ final class CaseStore: ObservableObject {
     guard monitor == nil else { return }
     monitor = Task {
       while !Task.isCancelled {
-        let count = diceCount()
+        let count = adapterCount()
         if count != adapters {
           adapters = count
+          if count != 1 { returnedAdapterForScan = nil }
           connectionGeneration += 1
           recognizedVehicle = nil
           sessionStatus = ""
@@ -350,7 +373,7 @@ final class CaseStore: ObservableObject {
   }
 
   func beginSession() {
-    guard !busy, diceCount() == 1 else { return }
+    guard !busy, adapterCount() == 1 else { return }
     setArmed(false)
     sessionStatus = "Reading emissions data…"
     run("native-session")
@@ -392,7 +415,7 @@ final class CaseStore: ObservableObject {
   }
 
   func startTrip(_ source: String, profile: TripProfile = .road) {
-    guard !busy, !tripActive, tripSources.contains(source), diceCount() == 1 else { return }
+    guard !busy, !tripActive, tripSources.contains(source), adapterCount() == 1 else { return }
     do {
       let process = Process()
       let input = Pipe()
@@ -512,7 +535,7 @@ final class CaseStore: ObservableObject {
   var canClearEmissions: Bool { adapters == 1 && !busy }
 
   func clearEmissions() {
-    guard canClearEmissions, diceCount() == 1 else {
+    guard canClearEmissions, adapterCount() == 1 else {
       emissionsClearError = "The clear needs one connected DiCE and an idle workbench."
       return
     }
@@ -541,7 +564,22 @@ final class CaseStore: ObservableObject {
     }
   }
 
-  private struct BridgeOutcome: Decodable { let status, summary: String }
+  private struct BridgeOutcome: Decodable {
+    let status, summary: String
+    let started_at: Date?
+    struct Stage: Decodable {
+      let status: String
+      let report, started_at, finished_at: String?
+
+      func finished(between requested: Date, and now: Date) -> Bool {
+        guard status == "complete", let started_at, let finished_at,
+          let start = try? Date(started_at, strategy: .iso8601),
+          let finish = try? Date(finished_at, strategy: .iso8601) else { return false }
+        return requested <= start && start <= finish && finish <= now
+      }
+    }
+    let baseline_stages: [String: Stage]?
+  }
 
   func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
     guard !busy else { return }
@@ -558,6 +596,8 @@ final class CaseStore: ObservableObject {
       let generation = connectionGeneration
       let collectOnly = action == "parked-collect"
       let controllerRead = action == "parked-controller-read" || collectOnly
+      let requested = Date()
+      if controllerRead { returnedScan = nil; returnedAdapterForScan = nil; returnedDiscovery = nil }
       let label = collectOnly ? "Collect parked results" : (controllerRead ? parkedReadLabel : action)
       if recognition {
         arguments = ["-B", "-m", "p2_dice.vehicle_presence", settings]
@@ -618,6 +658,8 @@ final class CaseStore: ObservableObject {
               : "Session incomplete · see Activity; retry with Read emissions now"
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
+          let bridgeDecoder = JSONDecoder()
+          bridgeDecoder.dateDecodingStrategy = .iso8601
           if question != nil { agentReply = result.1 }
           if clear {
             if let report = try? JSONDecoder().decode(EmissionsClear.self, from: Data(result.1.utf8)) {
@@ -627,7 +669,16 @@ final class CaseStore: ObservableObject {
               emissionsClearError = "Clear result unavailable · " + result.1
               events.append(emissionsClearError ?? status)
             }
-          } else if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+          } else if controllerRead, let report = try? bridgeDecoder.decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+            if ["complete", "partial"].contains(report.status) {
+              returnedScan = report.started_at
+              let discovery = report.baseline_stages?["supported_signals"]
+              if report.baseline_stages?["usb_handoff"]?.finished(between: requested, and: Date()) == true,
+                adapterCount() == 1, discovery?.status != "unverified" {
+                if let discovery, ["complete", "partial"].contains(discovery.status) { returnedDiscovery = discovery.report }
+                returnedAdapterForScan = report.started_at
+              }
+            }
             events.append("\(label) · \(report.status)\n\(report.summary)")
           } else {
             events.append(
