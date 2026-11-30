@@ -62,8 +62,6 @@ struct Workbench: View {
   @ViewState private var signalPreview: URL?
   @ViewState private var mapRevision = 0
   @ViewState private var previousScan: Date?
-  @ViewState private var newParkedScan: Date?
-  @ViewState private var scanRequestTime: Date?
   @ViewState private var previousEmissions: String?
   @ViewState private var scanFeedback = ""
   private var componentSystems: [String] {
@@ -150,7 +148,7 @@ struct Workbench: View {
             }
           }.disabled(store.busy)
           if store.parkedBridge != nil {
-            Button("Recover interrupted scan") { store.run("parked-collect") }.disabled(store.busy)
+            Button("Recover interrupted scan") { beginScan(collect: true) }.disabled(store.busy)
           }
           Button("Check supported signals…") { probe = true }.disabled(store.busy)
           Toggle("Read emissions on connection", isOn: Binding(get: { store.armed }, set: { store.setArmed($0) })).disabled(store.busy)
@@ -331,20 +329,7 @@ struct Workbench: View {
     .sheet(isPresented: $reports) { ScanReports(settings: { try store.resourcePath("case-path") }) }
     .alert("Scan your parked car?", isPresented: $controllerRead) {
       Button("Cancel", role: .cancel) {}
-      Button("Start scan") {
-        previousScan = store.lastControllerRead?.started_at
-        scanRequestTime = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        newParkedScan = nil
-        previousEmissions = store.data?.last_parked_session?.time
-        scanFeedback = ""
-        scanStarted = true
-        if store.parkedBridge != nil { store.run("parked-controller-read") }
-        else { store.beginSession() }
-        if !store.busy {
-          scanStarted = false
-          scanFeedback = "Scan did not start. Check the DiCE connection."
-        }
-      }
+      Button("Start scan") { beginScan() }
     } message: {
       Text(store.parkedBridge != nil
         ? "Turn the key to II and leave the engine off. The reader will save each controller’s reply."
@@ -375,8 +360,7 @@ struct Workbench: View {
     .onChange(of: store.busy) { _, busy in
       guard scanStarted && !busy else { return }
       scanStarted = false
-      if let date = store.lastControllerRead?.started_at, date != previousScan {
-        if let requested = scanRequestTime, date >= requested { newParkedScan = date }
+      if let date = store.lastControllerRead?.started_at, date != previousScan || store.returnedAdapterForScan == date {
         reloadShopHistory()
         scanResults = true
       } else if let time = store.data?.last_parked_session?.time, time != previousEmissions {
@@ -386,7 +370,6 @@ struct Workbench: View {
         activityExpanded = true
       }
     }
-    .onChange(of: store.adapters) { _, count in if count != 1 { newParkedScan = nil } }
     .onDisappear { playback?.cancel() }
     .alert("Read OBD support while parked?", isPresented: $probe) {
       Button("Cancel", role: .cancel) {}
@@ -441,9 +424,22 @@ struct Workbench: View {
       }.padding(20).frame(width: 420)
     }
   }
+  private func beginScan(collect: Bool = false) {
+    previousScan = store.lastControllerRead?.started_at
+    previousEmissions = store.data?.last_parked_session?.time
+    scanFeedback = ""
+    scanStarted = true
+    if collect || store.parkedBridge != nil { store.run(collect ? "parked-collect" : "parked-controller-read") }
+    else { store.beginSession() }
+    if !store.busy {
+      scanStarted = false
+      scanFeedback = "Scan did not start. Check the DiCE connection."
+    }
+  }
+
   private var postScanRecordingSource: String? {
     guard !store.busy, !store.tripActive, store.adapters == 1, store.recognizedVehicle != .differentVehicle,
-      let read = store.lastControllerRead, read.started_at == newParkedScan, read.completedNativeRead,
+      let read = store.lastControllerRead, read.started_at == store.returnedAdapterForScan,
       let source = store.data?.recordingSource, store.tripSources.contains(source) else { return nil }
     return source
   }

@@ -25,14 +25,6 @@ struct ParkedControllerRead: Decodable {
     let module, status, summary: String
     var operation: String? = nil
   }
-  struct Stage: Decodable { let status: String }
-  var baseline_stages: [String: Stage]? = nil
-
-  var completedNativeRead: Bool {
-    guard baseline_stages?["usb_handoff"]?.status == "complete" else { return false }
-    return ["supported_signals", "emissions"].contains { baseline_stages?[$0]?.status == "complete" }
-  }
-
   let started_at: Date
   let operations: [Operation]
   let replies: [CaseData.Capture]
@@ -315,6 +307,7 @@ struct CaseData: Decodable {
 final class CaseStore: ObservableObject {
   @Published var data: CaseData?
   @Published var lastControllerRead: ParkedControllerRead?
+  @Published private(set) var returnedAdapterForScan: Date?
   @Published var events: [String] = []
   @Published var busy = false
   @Published var agentReply = ""
@@ -337,6 +330,7 @@ final class CaseStore: ObservableObject {
         let count = diceCount()
         if count != adapters {
           adapters = count
+          if count != 1 { returnedAdapterForScan = nil }
           connectionGeneration += 1
           recognizedVehicle = nil
           sessionStatus = ""
@@ -549,7 +543,12 @@ final class CaseStore: ObservableObject {
     }
   }
 
-  private struct BridgeOutcome: Decodable { let status, summary: String }
+  private struct BridgeOutcome: Decodable {
+    let status, summary: String
+    let started_at: Date?
+    struct Stage: Decodable { let status: String }
+    let baseline_stages: [String: Stage]?
+  }
 
   func run(_ action: String, _ extra: [String] = [], question: String? = nil) {
     guard !busy else { return }
@@ -566,6 +565,7 @@ final class CaseStore: ObservableObject {
       let generation = connectionGeneration
       let collectOnly = action == "parked-collect"
       let controllerRead = action == "parked-controller-read" || collectOnly
+      if controllerRead { returnedAdapterForScan = nil }
       let label = collectOnly ? "Collect parked results" : (controllerRead ? parkedReadLabel : action)
       if recognition {
         arguments = ["-B", "-m", "p2_dice.vehicle_presence", settings]
@@ -626,6 +626,8 @@ final class CaseStore: ObservableObject {
               : "Session incomplete · see Activity; retry with Read emissions now"
           }
           let status = result.0 == 0 ? "Completed" : "Failed (\(result.0))"
+          let bridgeDecoder = JSONDecoder()
+          bridgeDecoder.dateDecodingStrategy = .iso8601
           if question != nil { agentReply = result.1 }
           if clear {
             if let report = try? JSONDecoder().decode(EmissionsClear.self, from: Data(result.1.utf8)) {
@@ -635,7 +637,10 @@ final class CaseStore: ObservableObject {
               emissionsClearError = "Clear result unavailable · " + result.1
               events.append(emissionsClearError ?? status)
             }
-          } else if controllerRead, let report = try? JSONDecoder().decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+          } else if controllerRead, let report = try? bridgeDecoder.decode(BridgeOutcome.self, from: Data(result.1.utf8)) {
+            if ["complete", "partial"].contains(report.status), report.baseline_stages?["usb_handoff"]?.status == "complete" {
+              returnedAdapterForScan = report.started_at
+            }
             events.append("\(label) · \(report.status)\n\(report.summary)")
           } else {
             events.append(

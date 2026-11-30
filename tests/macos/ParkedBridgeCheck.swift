@@ -21,11 +21,14 @@ struct ParkedBridgeCheck {
     while store.busy { try await Task.sleep(for: .milliseconds(10)) }
     let label = store.parkedReadLabel
     precondition(store.events == ["Started · \(label)", "\(label) · partial\nECM did not reply"])
+    precondition(store.returnedAdapterForScan == nil)
     store.run("parked-collect")
     while store.busy { try await Task.sleep(for: .milliseconds(10)) }
     precondition(store.events.last == "Collect parked results · partial\nECM did not reply")
+    precondition(store.returnedAdapterForScan == Date(timeIntervalSinceReferenceDate: 0))
     let freshStore = CaseStore()
     freshStore.reload()
+    precondition(freshStore.returnedAdapterForScan == nil)
     for current in [store, freshStore] {
       guard let read = current.lastControllerRead else { fatalError("Missing saved parked read") }
       precondition(read.started_at == Date(timeIntervalSinceReferenceDate: 0))

@@ -99,11 +99,12 @@ struct ScanOverviewCheck {
       .init(module: "ECM", status: "replied", summary: "", operation: "ecm_dtcs"),
       .init(module: "CEM", status: "replied", summary: "", operation: "cem_identification"),
       .init(module: "TCM", status: "no_reply", summary: "", operation: "tcm_fault_list")
-    ], replies: [ecmCapture,rows[0].result!])
+    ], replies: [ecmCapture, rows[0].result!])
     precondition(check("ECM", code: "ECM-1234", read: later) == .present)
     precondition(check("ECM", code: "ECM-ABCD", read: later) == .absent)
     precondition(check("ECM", code: "ECM-1234", date: "2002-01-01", read: later) == .noNewerRead)
     precondition(check("ECM", code: "ECM-1234", date: "2000-04-02", read: later) == .noNewerRead)
+    precondition(check("ECM", code: "ECM-1234", date: "08:00:00.000Z", read: later) == .noNewerRead)
     precondition(check("UEM", code: "UEM-9999", read: later) == .unchecked)
     precondition(check("CCM", code: "CCM-AAAA", read: later) == .unchecked)
     precondition(check("CEM", code: "CEM-1000", read: later) == .identity)
@@ -111,13 +112,6 @@ struct ScanOverviewCheck {
     precondition(check("ECM", code: "ECM-1234", read: nil) == .unchecked)
     let missing = ParkedControllerRead(started_at: date, operations: later.operations, replies: [])
     precondition(check("ECM", code: "ECM-1234", read: missing) == .incomplete)
-    var stages = later
-    stages.baseline_stages = ["usb_handoff": .init(status: "complete"), "supported_signals": .init(status: "partial")]
-    precondition(!stages.completedNativeRead)
-    stages.baseline_stages?["supported_signals"] = .init(status: "complete")
-    precondition(stages.completedNativeRead)
-    stages.baseline_stages?["usb_handoff"] = .init(status: "error")
-    precondition(!stages.completedNativeRead)
     let archived = ModuleEvidence.rows(reports: [], read: nil, archivedReplies: data.validatedD2Replies + [rawTCM])
     precondition(archived.first { $0.id == "TCM" }?.hardware == "Not tested\nEarlier trace · Identification reply")
     precondition(archived.first { $0.id == "CEM" }?.hardware.contains("Earlier trace · 1234567") == true)

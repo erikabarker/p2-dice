@@ -194,7 +194,8 @@ enum ShopCodeStatus: String {
     day.locale = Locale(identifier: "en_US_POSIX")
     day.dateFormat = "yyyy-MM-dd"
     day.isLenient = false
-    if let reported = caseTimestamp(entry.date) {
+    if entry.date.range(of: #"^\d{4}-\d{2}-\d{2}T"#, options: .regularExpression) != nil,
+      let reported = caseTimestamp(entry.date) {
       guard reported < read.started_at else { return .noNewerRead }
     } else {
       guard let reported = day.date(from: entry.date), day.string(from: reported) == entry.date,
@@ -279,7 +280,7 @@ struct ModuleScanResults: View {
         LazyVStack(alignment: .leading, spacing: 16) {
           let history = ElectricalHistory.rows(reports)
           if !history.isEmpty {
-            DisclosureGroup("Recheck earlier shop codes", isExpanded: $compareCodes) {
+            DisclosureGroup("Recheck earlier shop codes (\(history.count))", isExpanded: $compareCodes) {
               VStack(alignment: .leading, spacing: 10) {
                 Text(lastControllerRead.map {
                   "Compared with parked scan on " + $0.started_at.formatted(date: .abbreviated, time: .shortened)
@@ -411,7 +412,7 @@ struct ModuleScanResults: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       }
-    }.onAppear { compareCodes = recordDrive != nil || lastControllerRead != nil }
+    }
     .padding().frame(minWidth: 650, idealWidth: 760, minHeight: 360, idealHeight: 550)
   }
 

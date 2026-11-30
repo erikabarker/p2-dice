@@ -50,8 +50,10 @@ def test_parked_read_uses_configured_bridge_once_and_loads_partial_result(
         "receipt = {'started_at':'2001-01-01T00:00:00Z','operations':["
         "{'module':'CEM','status':'send_timeout','summary':'CEM send timed out.'},"
         "{'module':'ECM','status':'not_attempted','summary':'ECM was never attempted.'}], 'replies':[]}\n"
+        "handoff = 'complete' if flag == '--collect-only' else 'error'\n"
+        "receipt['baseline_stages'] = {'usb_handoff':{'status':handoff},'emissions':{'status':'partial'}}\n"
         "pathlib.Path(case).with_name('last-controller-read.json').write_text(json.dumps(receipt))\n"
-        "print(json.dumps({'status':'partial', 'summary': SUMMARY}))\n"
+        "print(json.dumps({**receipt, 'status':'partial', 'summary': SUMMARY}))\n"
         "sys.exit(1)\n"
     )
     app = tmp_path / "Test.app"
